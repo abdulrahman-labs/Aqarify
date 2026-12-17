@@ -3,7 +3,7 @@ import re
 
 import streamlit as st
 
-STATUSES = ["جاهز للتسليم", "تحت الإنشاء"]
+STATUSES = ["جاهز للتسليم", "تحت الإنشاء", "محجوزة", "مباعة"]
 FINISHES = ["ألترا سوبر لوكس", "سوبر لوكس", "تشطيب كامل", "نصف تشطيب"]
 BASE_TYPES = ["شقة", "فيلا", "دوبلكس", "تاون هاوس", "بنتهاوس", "شاليه", "استوديو"]
 DEFAULT_IMG = "https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=800&q=80"

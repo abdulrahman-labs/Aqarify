@@ -13,6 +13,7 @@ import session
 session.restore_login()  # يرجّع تسجيل الدخول بعد Refresh
 
 import db
+import settings
 from utils import EMBLEMS, build_logo_registry, company_tag, esc, norm, safe, set_branding
 
 # العقارات المميزة في الصفحة الرئيسية (بالترتيب ده)
@@ -26,7 +27,7 @@ FEATURED_TITLES = [
 @st.cache_data
 def _home_data(version):
     """العقارات المميزة (محددة بالاسم) + أرقام وشركاء الصفحة."""
-    items = db.list_properties_legacy()
+    items = [p for p in db.list_properties_legacy() if p.get("status") not in ("محجوزة", "مباعة")]
 
     by_title = {norm(p["title"]).strip(): p for p in items}
     picked = [by_title[k] for k in (norm(t).strip() for t in FEATURED_TITLES) if k in by_title]
@@ -96,13 +97,15 @@ st.markdown("""
     .st-key-topnav [href*="Properties"]::before { content: "\\f64f" !important; }
     .st-key-topnav [href*="Customer"]::before   { content: "\\f508" !important; }
     .st-key-topnav [href*="Calculator"]::before { content: "\\f1ec" !important; }
+    .st-key-topnav [href*="Tickets"]::before    { content: "\\f15c" !important; }
+    .st-key-topnav [href*="Contracts"]::before  { content: "\\f56c" !important; }
     .st-key-topnav [href*="Admin"]::before      { content: "\\f1de" !important; }
     .st-key-topnav [href*="Company"]::before    { content: "\\f1ad" !important; }
     .st-key-topnav [href*="Login"]::before      { content: "\\f2f6" !important; }
     .st-key-topnav [data-testid="stPageLink-NavLink"]:hover { color: var(--color-accent) !important; }
     /* الصفحة الحالية = الرئيسية */
-    .st-key-topnav [data-testid="stPageLink-NavLink"]:not(:is([href*="Properties"],[href*="Customer"],[href*="Calculator"],[href*="Admin"],[href*="Login"],[href*="Company"])) { color: var(--color-accent) !important; }
-    .st-key-topnav [data-testid="stPageLink-NavLink"]:not(:is([href*="Properties"],[href*="Customer"],[href*="Calculator"],[href*="Admin"],[href*="Login"],[href*="Company"]))::after {
+    .st-key-topnav [data-testid="stPageLink-NavLink"]:not(:is([href*="Properties"],[href*="Customer"],[href*="Calculator"],[href*="Tickets"],[href*="Contracts"],[href*="Admin"],[href*="Login"],[href*="Company"])) { color: var(--color-accent) !important; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"]:not(:is([href*="Properties"],[href*="Customer"],[href*="Calculator"],[href*="Tickets"],[href*="Contracts"],[href*="Admin"],[href*="Login"],[href*="Company"]))::after {
         content: ""; position: absolute; bottom: 0; right: 0; width: 100%; height: 2px; background: var(--color-accent); }
 
     /* ─── الهيرو ─── */
@@ -258,17 +261,24 @@ with col_logo:
     </div>
     """, unsafe_allow_html=True)
 
+_u = st.session_state.get("user") or {}
+_is_staff = st.session_state.get("is_admin_logged_in", False) or _u.get("role") in ("company", "admin")
 with col_nav:
     with st.container(key="topnav"):
         st.page_link("App.py", label="الرئيسية")
         st.page_link("pages/Properties.py", label="معرض العقارات")
-        st.page_link("pages/Customer Service.py", label="المستشار الذكي")
+        if not _is_staff:
+            st.page_link("pages/Customer Service.py", label="المستشار الذكي")
         st.page_link("pages/Calculator.py", label="حاسبة التمويل")
+        if not _is_staff:
+            st.page_link("pages/My Tickets.py", label="معاملاتي")
+        if _is_staff:
+            st.page_link("pages/Contracts.py", label="العقود")
         if st.session_state.get("is_admin_logged_in", False):
             st.page_link("pages/Admin.py", label="لوحة الإدارة")
-        if (st.session_state.get("user") or {}).get("role") == "company":
+        if _u.get("role") == "company":
             st.page_link("pages/Company.py", label="لوحة الشركة")
-        st.page_link("pages/Login.py", label="حسابي" if st.session_state.get("user") else "تسجيل الدخول")
+        st.page_link("pages/Login.py", label="حسابي" if _u else "تسجيل الدخول")
 
 # ─── التوجيه عبر الرابط (Routing) ───
 if "page" in st.query_params:
@@ -280,6 +290,10 @@ if "page" in st.query_params:
         st.switch_page("pages/Customer Service.py")
     elif page == "calc":
         st.switch_page("pages/Calculator.py")
+    elif page == "tickets":
+        st.switch_page("pages/My Tickets.py")
+    elif page == "contracts":
+        st.switch_page("pages/Contracts.py")
     elif page == "admin" and st.session_state.get("is_admin_logged_in", False):
         st.switch_page("pages/Admin.py")
 
@@ -423,11 +437,13 @@ with f2:
     st.page_link("pages/Properties.py", label="معرض العقارات")
     st.page_link("pages/Customer Service.py", label="المستشار الذكي")
     st.page_link("pages/Calculator.py", label="حاسبة التمويل")
+    st.page_link("pages/My Tickets.py", label="معاملاتي")
 with f3:
     st.markdown("<div class='foot-t'>بيانات التواصل</div>"
-                "<div class='foot-p'><i class='fa-solid fa-phone'></i>+20 100 000 0000</div>"
-                "<div class='foot-p'><i class='fa-solid fa-envelope'></i>support@aqarify.com</div>"
-                "<div class='foot-p'><i class='fa-solid fa-location-dot'></i>القاهرة، مصر</div>", unsafe_allow_html=True)
+                f"<div class='foot-p'><i class='fa-solid fa-phone'></i>{esc(settings.PHONE_TEXT)}</div>"
+                f"<div class='foot-p'><i class='fa-solid fa-envelope'></i>{esc(settings.EMAIL_TEXT)}</div>"
+                f"<div class='foot-p'><i class='fa-solid fa-location-dot'></i>{esc(settings.ADDRESS_TEXT)}</div>",
+                unsafe_allow_html=True)
 
-st.markdown("<hr style='margin: 14px 0;'><div class='copy'>جميع الحقوق محفوظة © 2026 منصة Aqarify العقارية.</div>",
+st.markdown(f"<hr style='margin: 14px 0;'><div class='copy'>جميع الحقوق محفوظة © 2026 منصة {esc(settings.SITE_NAME)} العقارية.</div>",
             unsafe_allow_html=True)

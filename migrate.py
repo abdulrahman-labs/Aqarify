@@ -1,6 +1,7 @@
 import json
 import shutil
 import sqlite3
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -74,7 +75,28 @@ def backup_db():
         print(f"Backup saved: {dest.name}")
 
 
+def existing_units_count():
+    """عدد الوحدات الموجودة حالياً في القاعدة (0 لو القاعدة جديدة أو الجدول مش موجود)."""
+    if not DB_FILE.exists():
+        return 0
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        return conn.execute("SELECT COUNT(*) FROM properties").fetchone()[0]
+    except sqlite3.OperationalError:
+        return 0
+    finally:
+        conn.close()
+
+
 def main():
+    # حماية: السكريبت ده بيمسح الوحدات ويرجّعها من properties.json، فمش بنشغّله على قاعدة فيها داتا إلا بـ --force
+    n_existing = existing_units_count()
+    if n_existing and "--force" not in sys.argv:
+        print(f"قاعدة البيانات فيها {n_existing} وحدة، والسكريبت ده بيمسحها ويرجّعها من properties.json "
+              "(وبيفقد ربط الوحدات بالشركات وأي وحدات أضافتها الشركات).\n"
+              "لو متأكد شغّل: python migrate.py --force")
+        return
+
     data = json.load(open(JSON_FILE, encoding="utf-8"))
     backup_db()
 

@@ -1,6 +1,7 @@
 import pandas as pd
 import streamlit as st
 
+import contracts
 import db
 import session
 import unit_tools as ut
@@ -76,8 +77,12 @@ st.markdown("""
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Properties"]::before { content: "\\f64f"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Customer"]::before   { content: "\\f508"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Calculator"]::before { content: "\\f1ec"; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Tickets"]::before    { content: "\\f15c"; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Contracts"]::before  { content: "\\f56c"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Admin"]::before      { content: "\\f1de"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Company"]::before    { content: "\\f1ad"; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Account"]::before    { content: "\\f007"; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Login"]::before      { content: "\\f2f6"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"]:hover { color: var(--color-accent) !important; background: transparent !important; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Company"] { color: var(--color-accent) !important; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Company"]::after {
@@ -100,6 +105,16 @@ st.markdown("""
     .badge { display: inline-block; border-radius: 20px; padding: 2px 12px; font-size: 12px; font-weight: 700; border: 1px solid var(--color-border); background: var(--color-white); white-space: nowrap; }
     .badge.new { background: var(--color-dark); color: var(--color-accent); border-color: var(--color-dark); }
     .badge.prog { background: #F6EBCB; border-color: #F6EBCB; }
+
+    /* ─── تنبيه الطلبات الجديدة ─── */
+    .new-alert {
+        display: flex; align-items: center; gap: 14px; background: var(--color-dark); color: var(--color-white);
+        border: 1px solid rgba(201,162,75,.45); border-radius: 18px; padding: 14px 20px; margin-bottom: 18px;
+        box-shadow: 0 10px 24px rgba(20,22,28,.14);
+    }
+    .new-alert i { color: var(--color-accent); font-size: 22px; }
+    .new-alert b { color: var(--color-accent); font-size: 18px; }
+    .new-alert span { font-size: 15px; font-weight: 600; }
 
     /* ─── التبويبات ─── */
     .stTabs [data-baseweb="tab-list"] { gap: 12px; border-bottom: none; }
@@ -129,7 +144,6 @@ st.markdown("""
     }
 
     @media (max-width: 900px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
-    /* ─── تحسينات التجاوب مع الهواتف الذكية (Mobile Responsive) ─── */
     @media (max-width: 768px) {
         .block-container {
             padding-top: 5rem !important;
@@ -143,7 +157,6 @@ st.markdown("""
         .st-key-topnav, .st-key-topnav > [data-testid="stVerticalBlock"] {
             justify-content: center !important; gap: 12px !important;
         }
-        /* إجبار أعمدة Streamlit على النزول تحت بعضها على الموبايل */
         [data-testid="stHorizontalBlock"] {
             flex-direction: column !important;
             gap: 10px !important;
@@ -172,13 +185,20 @@ with col_logo:
     </div>
     """, unsafe_allow_html=True)
 
+_u = st.session_state.get("user") or {}
+_is_staff = ss.get("is_admin_logged_in", False) or _u.get("role") in ("company", "admin")
 with col_nav:
     with st.container(key="topnav"):
         st.page_link("App.py", label="الرئيسية")
         st.page_link("pages/Properties.py", label="معرض العقارات")
-        st.page_link("pages/Customer Service.py", label="المستشار الذكي")
+        if not _is_staff:
+            st.page_link("pages/Customer Service.py", label="المستشار الذكي")
         st.page_link("pages/Calculator.py", label="حاسبة التمويل")
+        if not _is_staff:
+            st.page_link("pages/My Tickets.py", label="معاملاتي")
+        st.page_link("pages/Contracts.py", label="العقود")
         st.page_link("pages/Company.py", label="لوحة الشركة")
+        st.page_link("pages/Account.py", label="حسابي")
 
 st.markdown("<hr style='margin: 10px 0 25px 0; border-color: var(--color-border);'>", unsafe_allow_html=True)
 
@@ -198,6 +218,7 @@ if not company:
 
 CID = company["id"]
 db.init_tickets_table()
+contracts.init_contract_tables()
 
 # ═══════════════════════════════════════════════════════════════
 # 4) البيانات (وحدات وتذاكر الشركة دي بس)
@@ -205,11 +226,18 @@ db.init_tickets_table()
 props = db.list_properties_legacy(CID)
 tickets = [{**t, "pk": t["id"], "id": t["code"]} for t in db.list_tickets(company_id=CID)]
 BY_ID = {p["id"]: p for p in props}
+sold_props = [p for p in props if p.get("status") in ("محجوزة", "مباعة")]
+completed_by_prop = {
+    c["property_id"]: c
+    for c in contracts.list_contracts(company_id=CID)
+    if c["status"] == contracts.COMPLETED and c.get("property_id")
+}
 ALL_PROPS = db.list_properties_legacy()
 TYPES = sorted({p["type"] for p in ALL_PROPS} | set(ut.BASE_TYPES))
 CITIES = sorted({p["city"] for p in ALL_PROPS} or {"التجمع الخامس"})
 FEATURE_OPTS = sorted({f for p in ALL_PROPS for f in p.get("features", [])})
 TK_STATUSES = list(db.TICKET_STATUSES)
+NEW_TICKETS = sum(1 for t in tickets if t["status"] == "جديدة")
 
 
 def flash(kind, msg):
@@ -239,7 +267,15 @@ with h2:
     st.button("تسجيل الخروج", icon=":material/logout:", on_click=session.logout_user, width="stretch")
 show_flash()
 
-tab_dash, tab_units, tab_tickets, tab_profile = st.tabs(["المؤشرات", "وحداتي", "طلبات العملاء", "بيانات الشركة"])
+if NEW_TICKETS:
+    st.markdown(
+        '<div class="new-alert"><i class="fa-solid fa-bell"></i>'
+        f'<span>عندك <b>{NEW_TICKETS}</b> {"طلب جديد" if NEW_TICKETS == 1 else "طلبات جديدة"} من العملاء. '
+        'افتح تبويب «طلبات العملاء» وتواصل معهم، وحدّث حالة كل طلب.</span></div>',
+        unsafe_allow_html=True)
+
+tickets_tab_label = f"طلبات العملاء ({NEW_TICKETS})" if NEW_TICKETS else "طلبات العملاء"
+tab_dash, tab_units, tab_tickets, tab_profile = st.tabs(["المؤشرات", "وحداتي", tickets_tab_label, "بيانات الشركة"])
 
 # ═══════════════════════════════════════════════════════════════
 # 6) المؤشرات
@@ -248,14 +284,14 @@ with tab_dash:
     total_val = sum(p["price_val"] for p in props)
     avg = total_val / len(props) if props else 0
     ready = sum(1 for p in props if p["status"] == "جاهز للتسليم")
-    new_tk = sum(1 for t in tickets if t["status"] == "جديدة")
     kpis = [
         ("fa-building", f"{len(props)}", "وحداتي"),
         ("fa-sack-dollar", f"{total_val / 1e6:.1f} مليون", "قيمة وحداتي (ج.م)"),
         ("fa-tags", f"{avg / 1e6:.1f} مليون", "متوسط سعر الوحدة"),
         ("fa-key", f"{ready}", "جاهزة للتسليم"),
+        ("fa-file-signature", f"{len(sold_props)}", "وحدات مباعة / محجوزة"),
         ("fa-ticket", f"{len(tickets)}", "إجمالي الطلبات"),
-        ("fa-bell", f"{new_tk}", "طلبات جديدة"),
+        ("fa-bell", f"{NEW_TICKETS}", "طلبات جديدة"),
     ]
     st.markdown('<div class="kpi-grid">' + "".join(
         f'<div class="kpi"><div class="kpi-icon"><i class="fa-solid {ic}"></i></div><div class="kpi-val">{v}</div><div class="kpi-lbl">{lb}</div></div>'
@@ -281,10 +317,12 @@ with tab_dash:
                 + (rows or "<div style='color:var(--color-text-muted)'>لا توجد طلبات بعد.</div>") + "</div>", unsafe_allow_html=True)
 
 # ═══════════════════════════════════════════════════════════════
-# 7) وحداتي (إضافة / تعديل / حذف، على وحدات الشركة بس)
+# 7) وحداتي (إضافة / تعديل / حذف / المباعة والمحجوزة)
 # ═══════════════════════════════════════════════════════════════
 with tab_units:
-    sub_list, sub_add, sub_edit = st.tabs(["عرض الوحدات", "إضافة وحدة", "تعديل أو حذف"])
+    sub_list, sub_add, sub_edit, sub_sold = st.tabs([
+        "عرض الوحدات", "إضافة وحدة", "تعديل أو حذف", f"المباعة والمحجوزة ({len(sold_props)})"
+    ])
 
     with sub_list:
         if not props:
@@ -345,6 +383,24 @@ with tab_units:
                     flash("error", f"الوحدة #{uid} غير موجودة أو لا تتبع شركتك.")
                 st.rerun()
 
+    with sub_sold:
+        if not sold_props:
+            st.info("لا توجد وحدات مباعة أو محجوزة حتى الآن.")
+        else:
+            df_sold = pd.DataFrame([{
+                "#": p["id"],
+                "الوحدة": p["title"],
+                "الموقع": p["location"],
+                "الحالة": p["status"],
+                "رقم العقد": (completed_by_prop.get(p["id"]) or {}).get("code", "—"),
+                "المشتري": (completed_by_prop.get(p["id"]) or {}).get("buyer_name", "—"),
+                "السعر": money((completed_by_prop.get(p["id"]) or {}).get("price", p["price_val"])),
+                "تاريخ الإتمام": (completed_by_prop.get(p["id"]) or {}).get("completed_at", "—"),
+            } for p in sold_props])
+            st.dataframe(df_sold, width="stretch", hide_index=True, height=340)
+            if st.button("فتح صفحة العقود والتفاصيل", icon=":material/contract:", key="co_sold_to_ct"):
+                st.switch_page("pages/Contracts.py")
+
 # ═══════════════════════════════════════════════════════════════
 # 8) طلبات العملاء (التذاكر الخاصة بوحدات الشركة)
 # ═══════════════════════════════════════════════════════════════
@@ -390,6 +446,29 @@ with tab_tickets:
             else:
                 flash("error", "تعذر تحديث الطلب.")
             st.rerun()
+
+        if cur_t["status"] == "مكتملة":
+            st.markdown("<div class='box-title' style='margin-top:16px;'><i class='fa-solid fa-file-signature'></i> إتمام الصفقة — عقد بيع إلكتروني</div>", unsafe_allow_html=True)
+            if not cur_t.get("user_id"):
+                st.info("هذا الطلب مسجل من زائر بدون حساب. يجب أن يسجل العميل حساباً بنفسه قبل إنشاء عقد للتوقيع الإلكتروني.")
+            else:
+                if st.button("إنشاء عقد بيع إلكتروني لهذا الطلب", type="primary", icon=":material/contract:", key=f"co_mk_ct_{tid}"):
+                    import contract_pdf
+                    prop = BY_ID.get(cur_t.get("property_id"))
+                    c_price = float(prop["price_val"]) if prop else 3_000_000.0
+                    c_down = round(c_price * 0.10, 2)
+                    c_years = 8
+                    body = contract_pdf.build_contract_html(
+                        company["name"], prop, cur_t["name"], cur_t["phone"], c_price, c_down, c_years
+                    )
+                    new_cid, new_code = contracts.create_draft(
+                        CID, current_user["id"], cur_t["name"], c_price, c_down, c_years, body,
+                        buyer_user_id=cur_t["user_id"], buyer_phone=cur_t["phone"],
+                        property_id=cur_t.get("property_id"), property_title=prop_label(cur_t),
+                        ticket_id=cur_t["pk"],
+                    )
+                    ss["selected_contract_id"] = new_cid
+                    st.switch_page("pages/Contracts.py")
 
 # ═══════════════════════════════════════════════════════════════
 # 9) بيانات الشركة (الاسم بيعدّله الأدمن بس)

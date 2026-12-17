@@ -14,6 +14,7 @@ import db
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MIN_PASSWORD = 8
 SESSION_DAYS = 14
+WRONG_PASSWORD_MSG = "كلمة المرور الحالية غير صحيحة."
 
 
 def init_users_table():
@@ -99,6 +100,63 @@ def authenticate(email, password):
     if not ok:
         return None
     return _public(row)
+
+
+# ═══════════════════════════════════════════════════════════════
+# إدارة الحساب (تعديل الاسم / تغيير كلمة المرور)
+# ═══════════════════════════════════════════════════════════════
+def update_name(user_id, name):
+    """يرجّع (نجح؟, رسالة)."""
+    name = " ".join((name or "").split())
+    if not name:
+        return False, "الاسم مطلوب."
+    if len(name) > 60:
+        return False, "الاسم طويل جداً (الحد الأقصى 60 حرف)."
+    init_users_table()
+    conn = db.get_conn()
+    try:
+        with conn:
+            cur = conn.execute("UPDATE users SET name = ? WHERE id = ?", (name, user_id))
+        if cur.rowcount == 0:
+            return False, "الحساب غير موجود."
+        return True, "تم تحديث الاسم."
+    finally:
+        conn.close()
+
+
+def change_password(user_id, old_password, new_password, keep_token=None):
+    """يغيّر كلمة المرور بعد التأكد من القديمة. يرجّع (نجح؟, رسالة).
+    بعد النجاح كل الجلسات التانية للمستخدم بتتمسح، وجلسته الحالية (keep_token) بتفضل."""
+    if len(new_password) < MIN_PASSWORD:
+        return False, f"كلمة المرور الجديدة لازم تكون {MIN_PASSWORD} أحرف على الأقل."
+    if len(new_password.encode("utf-8")) > 72:
+        return False, "كلمة المرور الجديدة طويلة جداً (الحد الأقصى 72 بايت)."
+    if new_password == old_password:
+        return False, "كلمة المرور الجديدة لازم تختلف عن الحالية."
+
+    init_users_table()
+    init_sessions_table()
+    conn = db.get_conn()
+    try:
+        row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            return False, "الحساب غير موجود."
+        try:
+            ok = bcrypt.checkpw(old_password.encode("utf-8"), row["password_hash"].encode("utf-8"))
+        except ValueError:
+            ok = False
+        if not ok:
+            return False, WRONG_PASSWORD_MSG
+        with conn:
+            conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (_hash(new_password), user_id))
+            if keep_token:
+                conn.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+                             (user_id, _token_hash(keep_token)))
+            else:
+                conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        return True, "تم تغيير كلمة المرور. تم تسجيل خروج باقي الأجهزة."
+    finally:
+        conn.close()
 
 
 # ═══════════════════════════════════════════════════════════════

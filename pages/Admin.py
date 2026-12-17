@@ -80,8 +80,11 @@ st.markdown("""
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Properties"]::before { content: "\\f64f"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Customer"]::before   { content: "\\f508"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Calculator"]::before { content: "\\f1ec"; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Tickets"]::before    { content: "\\f15c"; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Contracts"]::before  { content: "\\f56c"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Admin"]::before      { content: "\\f1de"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Company"]::before    { content: "\\f1ad"; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Login"]::before      { content: "\\f2f6"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"]:hover { color: var(--color-accent) !important; background: transparent !important; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Admin"] { color: var(--color-accent) !important; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Admin"]::after {
@@ -189,16 +192,24 @@ with col_logo:
     </div>
     """, unsafe_allow_html=True)
 
+_u = st.session_state.get("user") or {}
+_is_staff = ss.get("is_admin_logged_in", False) or _u.get("role") in ("company", "admin")
 with col_nav:
     with st.container(key="topnav"):
         st.page_link("App.py", label="الرئيسية")
         st.page_link("pages/Properties.py", label="معرض العقارات")
-        st.page_link("pages/Customer Service.py", label="المستشار الذكي")
+        if not _is_staff:
+            st.page_link("pages/Customer Service.py", label="المستشار الذكي")
         st.page_link("pages/Calculator.py", label="حاسبة التمويل")
+        if not _is_staff:
+            st.page_link("pages/My Tickets.py", label="معاملاتي")
+        if _is_staff:
+            st.page_link("pages/Contracts.py", label="العقود")
         if ss.get("is_admin_logged_in", False):
             st.page_link("pages/Admin.py", label="لوحة الإدارة")
-        if (st.session_state.get("user") or {}).get("role") == "company":
+        if _u.get("role") == "company":
             st.page_link("pages/Company.py", label="لوحة الشركة")
+        st.page_link("pages/Login.py", label="حسابي" if _u else "تسجيل الدخول")
 
 st.markdown("<hr style='margin: 10px 0 25px 0; border-color: var(--color-border);'>", unsafe_allow_html=True)
 
@@ -217,7 +228,7 @@ db.init_tickets_table()
 # 4) منطق البيانات
 # ═══════════════════════════════════════════════════════════════
 # ===== LOGIC START =====
-STATUSES = ["جاهز للتسليم", "تحت الإنشاء"]
+STATUSES = ["جاهز للتسليم", "تحت الإنشاء", "محجوزة", "مباعة"]
 FINISHES = ["ألترا سوبر لوكس", "سوبر لوكس", "تشطيب كامل", "نصف تشطيب"]
 TK_STATUSES = ["جديدة", "قيد المتابعة", "مكتملة"]
 DEFAULT_IMG = "https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=800&q=80"

@@ -601,6 +601,10 @@ def delete_conversation(conv_id, user_id):
 # ═══════════════════════════════════════════════════════════════
 TICKET_STATUSES = ("جديدة", "قيد المتابعة", "مكتملة")
 
+# حدود الحماية من السبام
+TICKET_LIMIT_PER_HOUR = 3    # أقصى عدد تذاكر لنفس رقم الموبايل في الساعة
+TICKET_DUP_MINUTES = 10      # نفس الرقم + الموضوع + الوحدة خلال المدة دي = تكرار
+
 
 def init_tickets_table():
     conn = get_conn()
@@ -638,6 +642,42 @@ def _next_ticket_code(conn):
     return f"TK-{top + 1}"
 
 
+def ticket_block_reason(phone, topic, property_id=None):
+    """يرجّع رسالة لو التذكرة لازم تتمنع (تكرار أو سبام)، وإلا None.
+    المقارنة بآخر 10 أرقام من الموبايل عشان 0101 و+20101 يتحسبوا نفس الرقم."""
+    last10 = str(phone)[-10:]
+    conn = get_conn()
+    try:
+        dup = conn.execute(
+            "SELECT code FROM tickets WHERE substr(phone, -10) = ? AND topic = ? "
+            "AND COALESCE(property_id, 0) = COALESCE(?, 0) "
+            "AND datetime(created_at) >= datetime('now', 'localtime', ?) "
+            "ORDER BY id DESC LIMIT 1",
+            (last10, topic, property_id, f"-{TICKET_DUP_MINUTES} minutes")).fetchone()
+        if dup:
+            return (f"سجّلت نفس الطلب قبل قليل برقم {dup[0]}. "
+                    "انتظر بضع دقائق قبل إرسال طلب مماثل، أو تابع حالة طلبك من صفحة «تذاكري».")
+        n = conn.execute(
+            "SELECT COUNT(*) FROM tickets WHERE substr(phone, -10) = ? "
+            "AND datetime(created_at) >= datetime('now', 'localtime', '-60 minutes')",
+            (last10,)).fetchone()[0]
+        if n >= TICKET_LIMIT_PER_HOUR:
+            return (f"وصلت للحد الأقصى ({TICKET_LIMIT_PER_HOUR} تذاكر في الساعة) لهذا الرقم. "
+                    "جرّب بعد قليل، أو تواصل معنا مباشرة عبر الواتساب.")
+        return None
+    finally:
+        conn.close()
+
+
+def _notify_ticket(code):
+    """إشعار إيميل اختياري للشركة (بيشتغل بس لو SMTP متظبط، وفشله ما بيأثرش على حجز التذكرة)."""
+    try:
+        import notify
+        notify.ticket_created(code)
+    except Exception as e:
+        print(f"[Aqarify notify error] {type(e).__name__}: {e}")
+
+
 def create_ticket(user_id, name, phone, topic, notes="", property_id=None, property_title=None):
     """يحفظ تذكرة جديدة ويرجّع كودها (TK-4801 مثلاً)."""
     conn = get_conn()
@@ -653,6 +693,7 @@ def create_ticket(user_id, name, phone, topic, notes="", property_id=None, prope
                 "INSERT INTO tickets (code, user_id, name, phone, topic, notes, property_id, property_title, company_id) "
                 "VALUES (?,?,?,?,?,?,?,?,?)",
                 (code, user_id, name, phone, topic, notes or "", property_id, property_title, company_id))
+        _notify_ticket(code)   # بعد ما الـ Transaction اتأكدت
         return code
     finally:
         conn.close()
@@ -790,5 +831,435 @@ def add_favorites(user_id, property_ids):
             for pid in property_ids:
                 conn.execute("INSERT OR IGNORE INTO favorites (user_id, property_id) "
                              "SELECT ?, id FROM properties WHERE id = ?", (user_id, int(pid)))
+    finally:
+        conn.close()
+# ═══════════════════════════════════════════════════════════════
+# العقود الإلكترونية والتوقيع الإلكتروني (إضافة مستقلة)
+# ═══════════════════════════════════════════════════════════════
+import hashlib
+from datetime import timedelta
+
+CONTRACT_STATUSES = (
+    "مسودة",
+    "مُرسل للعميل",
+    "موقّع من الطرفين",
+    "مكتمل",
+    "مرفوض",
+    "ملغي",
+    "منتهي الصلاحية",
+)
+
+
+def init_contracts_tables():
+    conn = get_conn()
+    try:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS contracts (
+                id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+                code               TEXT NOT NULL UNIQUE,
+                version            INTEGER NOT NULL DEFAULT 1,
+                parent_contract_id INTEGER REFERENCES contracts(id),
+                ticket_id          INTEGER REFERENCES tickets(id),
+                property_id        INTEGER,
+                property_title     TEXT NOT NULL DEFAULT '',
+                company_id         INTEGER REFERENCES companies(id),
+                buyer_user_id      INTEGER REFERENCES users(id),
+                buyer_name         TEXT NOT NULL,
+                buyer_phone        TEXT NOT NULL DEFAULT '',
+                buyer_email        TEXT NOT NULL DEFAULT '',
+                buyer_national_id  TEXT NOT NULL DEFAULT '',
+                price              REAL NOT NULL,
+                down_pct           REAL NOT NULL DEFAULT 10,
+                down_payment       REAL NOT NULL,
+                years              INTEGER NOT NULL DEFAULT 8,
+                freq               INTEGER NOT NULL DEFAULT 12,
+                annual_rate        REAL NOT NULL DEFAULT 0,
+                installment        REAL NOT NULL,
+                start_date         TEXT NOT NULL,
+                status             TEXT NOT NULL DEFAULT 'مسودة',
+                body_text          TEXT NOT NULL DEFAULT '',
+                doc_hash           TEXT NOT NULL DEFAULT '',
+                rejection_reason   TEXT NOT NULL DEFAULT '',
+                created_at         TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+                sent_at            TEXT,
+                expires_at         TEXT,
+                completed_at       TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS contract_signatures (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                contract_id     INTEGER NOT NULL REFERENCES contracts(id) ON DELETE CASCADE,
+                signer_user_id  INTEGER REFERENCES users(id),
+                signer_name     TEXT NOT NULL,
+                signer_role     TEXT NOT NULL CHECK (signer_role IN ('seller', 'buyer')),
+                signed_at       TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+                ip              TEXT NOT NULL DEFAULT '',
+                user_agent      TEXT NOT NULL DEFAULT '',
+                doc_hash        TEXT NOT NULL,
+                signature_image TEXT NOT NULL,
+                otp_verified    INTEGER NOT NULL DEFAULT 0,
+                consent_checked INTEGER NOT NULL DEFAULT 1
+            );
+
+            CREATE TABLE IF NOT EXISTS contract_events (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                contract_id INTEGER NOT NULL REFERENCES contracts(id) ON DELETE CASCADE,
+                actor_id    INTEGER,
+                actor_name  TEXT NOT NULL DEFAULT '',
+                action      TEXT NOT NULL,
+                details     TEXT NOT NULL DEFAULT '',
+                created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_ct_company ON contracts(company_id);
+            CREATE INDEX IF NOT EXISTS idx_ct_buyer   ON contracts(buyer_user_id);
+            CREATE INDEX IF NOT EXISTS idx_ct_code    ON contracts(code);
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def compute_doc_hash(body_text):
+    return hashlib.sha256((body_text or "").encode("utf-8")).hexdigest()
+
+
+def _next_contract_code(conn):
+    top = 1000
+    for (c,) in conn.execute("SELECT code FROM contracts"):
+        m = re.search(r"(\d+)$", c or "")
+        if m:
+            top = max(top, int(m.group(1)))
+    return f"CT-{top + 1}"
+
+
+def _log_contract_event(conn, contract_id, actor_id, actor_name, action, details=""):
+    conn.execute(
+        "INSERT INTO contract_events (contract_id, actor_id, actor_name, action, details) VALUES (?,?,?,?,?)",
+        (contract_id, actor_id, actor_name or "", action, details or ""),
+    )
+
+
+def _expire_stale_contracts(conn):
+    conn.execute(
+        "UPDATE contracts SET status = 'منتهي الصلاحية' "
+        "WHERE status = 'مُرسل للعميل' AND expires_at IS NOT NULL "
+        "AND datetime(expires_at) < datetime('now', 'localtime')"
+    )
+
+
+def create_contract_from_ticket(
+    ticket_pk, actor_id, actor_name, price, down_pct, down_payment,
+    years, freq, annual_rate, installment, start_date, body_text="", buyer_national_id=""
+):
+    """ينشئ مسودة عقد من تذكرة مكتملة. يرجّع (contract_id, code) أو (None, رسالة خطأ)."""
+    init_contracts_tables()
+    conn = get_conn()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            tk = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_pk,)).fetchone()
+            if not tk:
+                return None, "التذكرة غير موجودة."
+            if not tk["user_id"]:
+                return None, "التذكرة مسجلة كزائر بدون حساب. يجب أن يسجل العميل حساباً أولاً للتوقيع الإلكتروني."
+
+            buyer = conn.execute("SELECT id, name, email FROM users WHERE id = ?", (tk["user_id"],)).fetchone()
+            if not buyer:
+                return None, "حساب المشتري غير موجود."
+
+            code = _next_contract_code(conn)
+            prop_title = tk["property_title"] or ""
+            if not prop_title and tk["property_id"]:
+                p = conn.execute("SELECT title FROM properties WHERE id = ?", (tk["property_id"],)).fetchone()
+                prop_title = p["title"] if p else ""
+
+            cur = conn.execute(
+                """INSERT INTO contracts (
+                    code, version, ticket_id, property_id, property_title, company_id,
+                    buyer_user_id, buyer_name, buyer_phone, buyer_email, buyer_national_id,
+                    price, down_pct, down_payment, years, freq, annual_rate, installment,
+                    start_date, status, body_text
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'مسودة',?)""",
+                (
+                    code, 1, tk["id"], tk["property_id"], prop_title, tk["company_id"],
+                    buyer["id"], buyer["name"] or tk["name"], tk["phone"], buyer["email"],
+                    (buyer_national_id or "").strip(),
+                    float(price), float(down_pct), float(down_payment), int(years), int(freq),
+                    float(annual_rate), float(installment), str(start_date), body_text or "",
+                ),
+            )
+            cid = cur.lastrowid
+            _log_contract_event(conn, cid, actor_id, actor_name, "إنشاء مسودة", f"تم إنشاء العقد {code} من الطلب {tk['code']}")
+            return cid, code
+    finally:
+        conn.close()
+
+
+def update_contract_draft(
+    contract_id, company_id, actor_id, actor_name,
+    price, down_pct, down_payment, years, freq, annual_rate, installment,
+    start_date, body_text, buyer_national_id=""
+):
+    """يعدّل المسودة فقط (قبل الإرسال)."""
+    init_contracts_tables()
+    conn = get_conn()
+    try:
+        with conn:
+            cur = conn.execute(
+                """UPDATE contracts SET
+                   price=?, down_pct=?, down_payment=?, years=?, freq=?, annual_rate=?,
+                   installment=?, start_date=?, body_text=?, buyer_national_id=?
+                   WHERE id=? AND company_id=? AND status='مسودة'""",
+                (
+                    float(price), float(down_pct), float(down_payment), int(years), int(freq),
+                    float(annual_rate), float(installment), str(start_date), body_text,
+                    (buyer_national_id or "").strip(), contract_id, company_id,
+                ),
+            )
+            if cur.rowcount == 0:
+                return False
+            _log_contract_event(conn, contract_id, actor_id, actor_name, "تعديل مسودة", "تم تحديث بنود المسودة")
+            return True
+    finally:
+        conn.close()
+
+
+def send_contract_to_buyer(contract_id, company_id, actor_id, actor_name, body_text, expires_days=7):
+    """يثبّت نص العقد، يحسب SHA-256، ويرسله للعميل بمدة صلاحية."""
+    init_contracts_tables()
+    conn = get_conn()
+    try:
+        with conn:
+            row = conn.execute(
+                "SELECT id, status FROM contracts WHERE id = ? AND company_id = ?",
+                (contract_id, company_id),
+            ).fetchone()
+            if not row or row["status"] != "مسودة":
+                return False, "يمكن إرسال المسودات فقط."
+            doc_hash = compute_doc_hash(body_text)
+            now_dt = datetime.now()
+            sent_at = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+            expires_at = (now_dt + timedelta(days=int(expires_days))).strftime("%Y-%m-%d %H:%M:%S")
+            conn.execute(
+                """UPDATE contracts SET body_text=?, doc_hash=?, status='مُرسل للعميل',
+                   sent_at=?, expires_at=? WHERE id=?""",
+                (body_text, doc_hash, sent_at, expires_at, contract_id),
+            )
+            _log_contract_event(conn, contract_id, actor_id, actor_name, "إرسال للعميل", f"Hash: {doc_hash[:12]}… | صالح حتى {expires_at}")
+            return True, doc_hash
+    finally:
+        conn.close()
+
+
+def create_new_contract_version(old_contract_id, company_id, actor_id, actor_name):
+    """يلغي النسخة المرفوضة/المنتهية وينشئ مسودة نسخة جديدة."""
+    init_contracts_tables()
+    conn = get_conn()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            old = conn.execute(
+                "SELECT * FROM contracts WHERE id = ? AND company_id = ?",
+                (old_contract_id, company_id),
+            ).fetchone()
+            if not old:
+                return None, "العقد غير موجود."
+            if old["status"] in ("مكتمل", "موقّع من الطرفين"):
+                return None, "لا يمكن عمل نسخة جديدة لعقد مكتمل."
+
+            conn.execute("UPDATE contracts SET status = 'ملغي' WHERE id = ? AND status != 'ملغي'", (old_contract_id,))
+            code = _next_contract_code(conn)
+            new_ver = int(old["version"]) + 1
+            cur = conn.execute(
+                """INSERT INTO contracts (
+                    code, version, parent_contract_id, ticket_id, property_id, property_title,
+                    company_id, buyer_user_id, buyer_name, buyer_phone, buyer_email, buyer_national_id,
+                    price, down_pct, down_payment, years, freq, annual_rate, installment,
+                    start_date, status, body_text
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'مسودة',?)""",
+                (
+                    code, new_ver, old_contract_id, old["ticket_id"], old["property_id"], old["property_title"],
+                    old["company_id"], old["buyer_user_id"], old["buyer_name"], old["buyer_phone"],
+                    old["buyer_email"], old["buyer_national_id"], old["price"], old["down_pct"],
+                    old["down_payment"], old["years"], old["freq"], old["annual_rate"], old["installment"],
+                    old["start_date"], old["body_text"],
+                ),
+            )
+            new_id = cur.lastrowid
+            _log_contract_event(conn, new_id, actor_id, actor_name, "نسخة جديدة", f"نسخة {new_ver} بديلة عن {old['code']}")
+            return new_id, code
+    finally:
+        conn.close()
+
+
+def sign_contract(
+    contract_id, signer_user_id, signer_name, signer_role,
+    signature_image_b64, ip="", user_agent="", otp_verified=True
+):
+    """يسجّل توقيع البائع أو المشتري مع التحقق من سلامة الـ Hash."""
+    init_contracts_tables()
+    conn = get_conn()
+    try:
+        with conn:
+            _expire_stale_contracts(conn)
+            ct = conn.execute("SELECT * FROM contracts WHERE id = ?", (contract_id,)).fetchone()
+            if not ct:
+                return False, "العقد غير موجود."
+            if ct["status"] not in ("مُرسل للعميل", "مسودة"):
+                return False, f"لا يمكن التوقيع على عقد حالته: {ct['status']}."
+            if ct["status"] == "مسودة" and signer_role != "seller":
+                return False, "يجب إرسال العقد للعميل أولاً."
+
+            # البائع يقدر يوقّع بعد الإرسال أو قبله لو النص جاهز؛ لو لسه مسودة نثبّت الـ hash
+            doc_hash = ct["doc_hash"] or compute_doc_hash(ct["body_text"])
+            if ct["doc_hash"] and compute_doc_hash(ct["body_text"]) != ct["doc_hash"]:
+                return False, "تحذير أمني: بصمة العقد (SHA-256) غير متطابقة! تم التلاعب بالمحتوى."
+
+            already = conn.execute(
+                "SELECT 1 FROM contract_signatures WHERE contract_id = ? AND signer_role = ?",
+                (contract_id, signer_role),
+            ).fetchone()
+            if already:
+                return False, "تم تسجيل توقيع هذا الطرف مسبقاً."
+
+            conn.execute(
+                """INSERT INTO contract_signatures (
+                    contract_id, signer_user_id, signer_name, signer_role,
+                    ip, user_agent, doc_hash, signature_image, otp_verified, consent_checked
+                ) VALUES (?,?,?,?,?,?,?,?,?,1)""",
+                (
+                    contract_id, signer_user_id, signer_name, signer_role,
+                    ip or "", user_agent or "", doc_hash, signature_image_b64, 1 if otp_verified else 0,
+                ),
+            )
+            role_ar = "البائع (الشركة)" if signer_role == "seller" else "المشتري (العميل)"
+            _log_contract_event(conn, contract_id, signer_user_id, signer_name, f"توقيع {role_ar}", f"OTP={'نعم' if otp_verified else 'لا'}")
+
+            roles_done = {
+                r[0] for r in conn.execute(
+                    "SELECT signer_role FROM contract_signatures WHERE contract_id = ?", (contract_id,)
+                ).fetchall()
+            }
+            if roles_done == {"seller", "buyer"}:
+                now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                conn.execute(
+                    "UPDATE contracts SET status = 'مكتمل', completed_at = ? WHERE id = ?",
+                    (now_str, contract_id),
+                )
+                _log_contract_event(conn, contract_id, signer_user_id, signer_name, "اكتمال العقد", "تم التوقيع من الطرفين وتحويل الوحدة إلى محجوزة")
+                if ct["property_id"]:
+                    conn.execute("UPDATE properties SET status = 'محجوزة' WHERE id = ?", (ct["property_id"],))
+                    _bump_version(conn)
+            return True, "تم تسجيل التوقيع بنجاح."
+    finally:
+        conn.close()
+
+
+def reject_contract(contract_id, buyer_user_id, buyer_name, reason):
+    init_contracts_tables()
+    conn = get_conn()
+    try:
+        with conn:
+            cur = conn.execute(
+                "UPDATE contracts SET status = 'مرفوض', rejection_reason = ? "
+                "WHERE id = ? AND buyer_user_id = ? AND status = 'مُرسل للعميل'",
+                ((reason or "").strip(), contract_id, buyer_user_id),
+            )
+            if cur.rowcount == 0:
+                return False
+            _log_contract_event(conn, contract_id, buyer_user_id, buyer_name, "رفض العميل", (reason or "").strip())
+            return True
+    finally:
+        conn.close()
+
+
+def list_contracts(company_id=None, buyer_user_id=None):
+    init_contracts_tables()
+    conn = get_conn()
+    try:
+        with conn:
+            _expire_stale_contracts(conn)
+        where, params = [], []
+        if company_id is not None:
+            where.append("c.company_id = ?")
+            params.append(company_id)
+        if buyer_user_id is not None:
+            where.append("c.buyer_user_id = ?")
+            params.append(buyer_user_id)
+        sql = (
+            "SELECT c.*, comp.name AS company_name FROM contracts c "
+            "LEFT JOIN companies comp ON comp.id = c.company_id"
+            + (" WHERE " + " AND ".join(where) if where else "")
+            + " ORDER BY c.id DESC"
+        )
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    finally:
+        conn.close()
+
+
+def get_contract_details(contract_id):
+    init_contracts_tables()
+    conn = get_conn()
+    try:
+        with conn:
+            _expire_stale_contracts(conn)
+        ct = conn.execute(
+            "SELECT c.*, comp.name AS company_name FROM contracts c "
+            "LEFT JOIN companies comp ON comp.id = c.company_id WHERE c.id = ?",
+            (contract_id,),
+        ).fetchone()
+        if not ct:
+            return None
+        sigs = [
+            dict(r) for r in conn.execute(
+                "SELECT * FROM contract_signatures WHERE contract_id = ? ORDER BY id",
+                (contract_id,),
+            ).fetchall()
+        ]
+        events = [
+            dict(r) for r in conn.execute(
+                "SELECT * FROM contract_events WHERE contract_id = ? ORDER BY id DESC",
+                (contract_id,),
+            ).fetchall()
+        ]
+        out = dict(ct)
+        out["signatures"] = sigs
+        out["events"] = events
+        return out
+    finally:
+        conn.close()
+
+
+def verify_contract_by_code(code, provided_hash=""):
+    """للتحقق العلني عبر الـ QR أو رابط ?verify=CT-1001&h=..."""
+    init_contracts_tables()
+    conn = get_conn()
+    try:
+        ct = conn.execute(
+            "SELECT c.*, comp.name AS company_name FROM contracts c "
+            "LEFT JOIN companies comp ON comp.id = c.company_id WHERE c.code = ?",
+            ((code or "").strip(),),
+        ).fetchone()
+        if not ct:
+            return {"valid": False, "reason": "رقم العقد غير موجود."}
+        ct = dict(ct)
+        actual_hash = compute_doc_hash(ct["body_text"])
+        hash_intact = bool(ct["doc_hash"]) and (actual_hash == ct["doc_hash"])
+        query_match = (not provided_hash) or (ct["doc_hash"].startswith(provided_hash.strip()))
+        sigs = [
+            dict(r) for r in conn.execute(
+                "SELECT signer_name, signer_role, signed_at, doc_hash, otp_verified "
+                "FROM contract_signatures WHERE contract_id = ? ORDER BY id",
+                (ct["id"],),
+            ).fetchall()
+        ]
+        return {
+            "valid": hash_intact and query_match,
+            "hash_intact": hash_intact,
+            "query_match": query_match,
+            "contract": ct,
+            "signatures": sigs,
+        }
     finally:
         conn.close()

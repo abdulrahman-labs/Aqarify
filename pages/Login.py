@@ -184,6 +184,14 @@ st.markdown(f"""
     }}
     [data-testid="stAlert"] {{ border-radius: 12px; font-size: 13.5px; line-height: 1.7; }}
 
+    /* رابط إدارة الحساب (للمسجّل) */
+    [data-testid="stPageLink-NavLink"] {{
+        justify-content: center; border: 1px solid rgba(184,137,58,.5); border-radius: 12px;
+        background: rgba(255,255,255,.7); padding: 8px 12px; transition: background .2s, border-color .2s;
+    }}
+    [data-testid="stPageLink-NavLink"]:hover {{ background: rgba(184,137,58,.08); border-color: var(--gold); }}
+    [data-testid="stPageLink-NavLink"] p {{ font-size: 14px; font-weight: 600; color: var(--ink); }}
+
     .or-sep {{ display: flex; align-items: center; justify-content: center; gap: 12px;
                color: #7B7566; font-size: 12.5px; font-weight: 500; margin: 12px 0; }}
     .or-sep::before {{ content: ""; flex: 1; height: 1px; background: linear-gradient(270deg, var(--line-strong), transparent); }}
@@ -317,6 +325,7 @@ user = session.current_user()
 if user:
     st.success(f"أنت مسجّل دخول باسم {user['name']} "
                f"({'أدمن' if user['role'] == 'admin' else 'شركة' if user['role'] == 'company' else 'مستخدم'}).")
+    st.page_link("pages/Account.py", label="إدارة حسابي", icon=":material/manage_accounts:")
     c1, c2 = st.columns(2)
     if c1.button("الرئيسية", width="stretch"):
         st.switch_page("App.py")

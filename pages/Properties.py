@@ -89,8 +89,11 @@ st.markdown("""
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Properties"]::before { content: "\\f64f"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Customer"]::before   { content: "\\f508"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Calculator"]::before { content: "\\f1ec"; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Tickets"]::before    { content: "\\f15c"; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Contracts"]::before  { content: "\\f56c"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Admin"]::before      { content: "\\f1de"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Company"]::before    { content: "\\f1ad"; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Login"]::before      { content: "\\f2f6"; }
 
     .st-key-topnav [data-testid="stPageLink-NavLink"]:hover { color: var(--color-accent) !important; background: transparent !important; }
     /* الصفحة الحالية = معرض العقارات */
@@ -338,7 +341,6 @@ st.markdown("""
     /* ─── نافذة المقارنة ─── */
     .cmp-hint { color: var(--color-text-muted); font-size: 14px; margin-bottom: 12px; }
     .cmp-hint i { color: var(--color-accent); }
-    /* ─── لمسات إضافية: التنقل، الإحصائيات، الفلاتر، أزرار الكارت، التركيز ─── */
     .st-key-topnav, .st-key-topnav > [data-testid="stVerticalBlock"] { padding-top: 14px; }
     .st-key-topnav [data-testid="stPageLink-NavLink"]::before { width: 18px; text-align: center; font-size: 15px; }
     .st-key-topnav [data-testid="stPageLink-NavLink"] p { font-size: 16px !important; }
@@ -360,7 +362,6 @@ st.markdown("""
     }
     button:focus-visible { outline: 2px solid rgba(201,162,75,.7) !important; outline-offset: 2px; }
 
-    /* أزرار الكارت: المستشار = أساسي، التفاصيل = ثانوي داكن، حفظ/قارن = ثانوي هادئ */
     [class*="st-key-pbtn_"] [data-testid="stBaseButton-primary"] { box-shadow: 0 2px 8px rgba(201,162,75,.25); }
     [class*="st-key-pbtn_"] [data-testid="stColumn"]:nth-child(n+3) [data-testid="stBaseButton-secondary"] {
         border-color: var(--color-border); background: var(--color-white); color: var(--color-dark);
@@ -369,17 +370,14 @@ st.markdown("""
         border-color: var(--color-accent); background: #FBFAF6; color: var(--color-dark);
     }
 
-    /* أرقام وأسعار داخل نص عربي: تفضل في مكانها الصحيح */
     .prop-card-price, .prop-spec b, .dlg-price, .spec-val, .fin-box .v, .fin-box .v-xl, .fin-box .v-hl, .stat-num { unicode-bidi: isolate; }
 
-    /* تابلت: أزرار الكارت 2×2 عشان ما تتزاحمش */
     @media (max-width: 1100px) {
         [class*="st-key-pbtn_"] [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; }
         [class*="st-key-pbtn_"] [data-testid="stColumn"] { flex: 1 1 calc(50% - 8px) !important; min-width: calc(50% - 8px) !important; }
         .prop-spec { padding: 0 9px; }
     }
 
-    /* ─── تحسينات التجاوب مع الهواتف الذكية (Mobile Responsive) ─── */
     @media (max-width: 768px) {
         .block-container {
             padding-top: 5rem !important;
@@ -393,7 +391,6 @@ st.markdown("""
         .st-key-topnav, .st-key-topnav > [data-testid="stVerticalBlock"] {
             justify-content: center !important; gap: 12px !important;
         }
-        /* إجبار أعمدة Streamlit على النزول تحت بعضها على الموبايل */
         [data-testid="stHorizontalBlock"] {
             flex-direction: column !important;
             gap: 10px !important;
@@ -406,10 +403,8 @@ st.markdown("""
         .spec-grid { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
         .fin-box { grid-template-columns: 1fr; padding: 18px; }
         .fin-box .v-xl { font-size: 22px; }
-        /* أزرار الكارت: 2×2 بدل 4 تحت بعض */
         [class*="st-key-pbtn_"] [data-testid="stHorizontalBlock"] { flex-direction: row !important; flex-wrap: wrap !important; }
         [class*="st-key-pbtn_"] [data-testid="stColumn"] { flex: 1 1 calc(50% - 8px) !important; min-width: calc(50% - 8px) !important; }
-        /* شريط المقارنة العائم يفضل في صف واحد */
         .st-key-cmp_tray [data-testid="stHorizontalBlock"] { flex-direction: row !important; flex-wrap: nowrap !important; gap: 6px !important; }
         .st-key-cmp_tray [data-testid="stColumn"] { min-width: 0 !important; flex: 1 1 0 !important; }
         .st-key-cmp_tray [data-testid="stColumn"]:first-child { flex: 2.4 1 0 !important; }
@@ -436,7 +431,7 @@ if not DB_FILE.exists():
     st.error("قاعدة البيانات غير موجودة. شغّل: python migrate.py")
     st.stop()
 
-all_props = load_properties(db.properties_version())
+all_props = [p for p in load_properties(db.properties_version()) if p.get("status") not in ("محجوزة", "مباعة")]
 st.session_state.properties_list = all_props
 
 
@@ -492,15 +487,23 @@ with col_logo:
 
 with col_nav:
     is_admin = st.session_state.get("is_admin_logged_in", False)
+    _u = st.session_state.get("user") or {}
+    _is_staff = is_admin or _u.get("role") in ("company", "admin")
     with st.container(key="topnav"):
         st.page_link("App.py", label="الرئيسية")
         st.page_link("pages/Properties.py", label="معرض العقارات")
-        st.page_link("pages/Customer Service.py", label="المستشار الذكي")
+        if not _is_staff:
+            st.page_link("pages/Customer Service.py", label="المستشار الذكي")
         st.page_link("pages/Calculator.py", label="حاسبة التمويل")
+        if not _is_staff:
+            st.page_link("pages/My Tickets.py", label="معاملاتي")
+        if _is_staff:
+            st.page_link("pages/Contracts.py", label="العقود")
         if is_admin:
             st.page_link("pages/Admin.py", label="لوحة الإدارة")
-        if (st.session_state.get("user") or {}).get("role") == "company":
+        if _u.get("role") == "company":
             st.page_link("pages/Company.py", label="لوحة الشركة")
+        st.page_link("pages/Login.py", label="حسابي" if _u else "تسجيل الدخول")
 
 st.markdown("<hr style='margin: 10px 0 25px 0; border-color: var(--color-border);'>", unsafe_allow_html=True)
 
@@ -582,7 +585,6 @@ def feat_icon(text):
     return "fa-circle-check"
 
 
-# شعارات الشركات (المولّد في utils.py): بنسجّل توزيع الشعارات على كل الشركات + شعارات logo_url الحقيقية
 _logos_by_name = dict(COMPANY_LOGOS_BY_NAME)
 for _p in all_props:
     if _p.get("company_name") and COMPANY_LOGOS_BY_ID.get(_p.get("company_id")):
@@ -722,6 +724,10 @@ st.markdown(
     '<p class="page-desc">تصفح أحدث الوحدات السكنية والاستثمارية، وقارن بين الأسعار، واحفظ ما يعجبك في المفضلة.</p></div>',
     unsafe_allow_html=True,
 )
+
+if not all_props:
+    st.info("لا توجد وحدات متاحة حالياً في المعرض.")
+    st.stop()
 
 avg_price = sum(p["price_val"] for p in all_props) / len(all_props)
 stats = [

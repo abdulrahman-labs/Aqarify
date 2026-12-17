@@ -9,6 +9,7 @@ import streamlit.components.v1 as components
 
 import db
 import session
+import settings
 from utils import company_tag, safe
 
 try:
@@ -37,9 +38,13 @@ st.set_page_config(
 session.restore_login()  # يرجّع تسجيل الدخول بعد Refresh
 
 DB_FILE = db.DB_FILE
-WHATSAPP_NUMBER = "201000000000"   # ← غيّره برقمك الحقيقي
-PHONE_TEXT = "+20 100 000 0000"
-EMAIL_TEXT = "support@aqarify-eg.com"
+# بيانات التواصل بتتغير من ملف settings.py (مكان واحد لكل الصفحات)
+WHATSAPP_NUMBER = settings.WHATSAPP_NUMBER
+PHONE_TEXT = settings.PHONE_TEXT
+EMAIL_TEXT = settings.EMAIL_TEXT
+
+# حد التذاكر لكل جلسة (حماية من السبام بتغيير أرقام الموبايل)
+SESSION_TICKETS_MAX, SESSION_TICKETS_WINDOW = 5, 3600   # 5 تذاكر في الساعة
 
 # ═══════════════════════════════════════════════════════════════
 # 1) التنسيق الموحد
@@ -100,8 +105,10 @@ st.markdown("""
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Properties"]::before { content: "\\f64f"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Customer"]::before   { content: "\\f508"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Calculator"]::before { content: "\\f1ec"; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Tickets"]::before    { content: "\\f15c"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Admin"]::before      { content: "\\f1de"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Company"]::before    { content: "\\f1ad"; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Login"]::before      { content: "\\f2f6"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"]:hover { color: var(--color-accent) !important; background: transparent !important; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Customer"] { color: var(--color-accent) !important; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Customer"]::after {
@@ -257,13 +264,13 @@ st.markdown("""
 # ═══════════════════════════════════════════════════════════════
 @st.cache_data
 def load_props(version):
-    return db.list_properties_legacy()
+    return [p for p in db.list_properties_legacy() if p.get("status") not in ("محجوزة", "مباعة")]
 
 
 if DB_FILE.exists():
     PROPS = load_props(db.properties_version())
 else:
-    PROPS = st.session_state.get("properties_list", [])
+    PROPS = [p for p in st.session_state.get("properties_list", []) if p.get("status") not in ("محجوزة", "مباعة")]
 st.session_state.properties_list = PROPS
 
 # ═══════════════════════════════════════════════════════════════
@@ -292,6 +299,7 @@ with col_nav:
         st.page_link("pages/Properties.py", label="معرض العقارات")
         st.page_link("pages/Customer Service.py", label="المستشار الذكي")
         st.page_link("pages/Calculator.py", label="حاسبة التمويل")
+        st.page_link("pages/My Tickets.py", label="معاملاتي")
         if st.session_state.get("is_admin_logged_in", False):
             st.page_link("pages/Admin.py", label="لوحة الإدارة")
         if (st.session_state.get("user") or {}).get("role") == "company":
@@ -1028,6 +1036,16 @@ def save_ticket(ticket):
     )
 
 
+def session_ticket_allowed():
+    """حد التذاكر لكل جلسة. يرجّع (مسموح؟، دقايق الانتظار)."""
+    now = time.time()
+    mine = st.session_state.setdefault("ticket_times", [])
+    mine[:] = [x for x in mine if now - x < SESSION_TICKETS_WINDOW]
+    if len(mine) >= SESSION_TICKETS_MAX:
+        return False, int((SESSION_TICKETS_WINDOW - (now - mine[0])) / 60) + 1
+    return True, 0
+
+
 def mini_card(p):
     comp = company_tag(p.get("company_name"))
     p = safe(p)
@@ -1051,7 +1069,7 @@ def contact_box():
         f'<div class="info-row"><i class="fa-solid fa-phone"></i><div><b>المبيعات والاستعلامات</b>{PHONE_TEXT}</div></div>'
         f'<div class="info-row"><i class="fa-solid fa-envelope"></i><div><b>البريد الإلكتروني</b>{EMAIL_TEXT}</div></div>'
         '<div class="info-row" style="margin-bottom:0"><i class="fa-solid fa-clock"></i>'
-        '<div><b>مواعيد العمل</b>الأحد إلى الخميس، 9 ص - 6 م</div></div></div>',
+        f'<div><b>مواعيد العمل</b>{settings.WORK_HOURS_TEXT}</div></div></div>',
         unsafe_allow_html=True,
     )
 
@@ -1238,16 +1256,31 @@ with tab_human:
 
         if submitted:
             clean_phone = re.sub(r"[\s\-+]", "", norm(phone))
+            ticket_pid = active_for_ticket["id"] if active_for_ticket else None
             if not name.strip():
                 st.error("اكتب اسمك لنتمكن من التواصل معك.")
             elif not re.fullmatch(r"(?:20)?0?1[0125]\d{8}", clean_phone):
                 st.error("رقم الهاتف غير صحيح. اكتب رقم موبايل مصري مثل 01012345678.")
             else:
-                tid = save_ticket({
-                    "name": name.strip(), "phone": clean_phone, "topic": topic, "notes": notes.strip(),
-                    "property_id": active_for_ticket["id"] if active_for_ticket else None,
-                })
-                st.success(f"تم تسجيل تذكرتك برقم {tid}. سيتواصل معك أحد المستشارين قريباً.")
+                block = db.ticket_block_reason(clean_phone, topic, ticket_pid)
+                sess_ok, sess_wait = session_ticket_allowed()
+                if block:
+                    st.warning(block)
+                elif not sess_ok:
+                    st.warning(f"أرسلت عدداً كبيراً من التذاكر. جرّب بعد {sess_wait} دقيقة، "
+                               "أو تواصل معنا مباشرة عبر الواتساب.")
+                else:
+                    tid = save_ticket({
+                        "name": name.strip(), "phone": clean_phone, "topic": topic, "notes": notes.strip(),
+                        "property_id": ticket_pid,
+                    })
+                    st.session_state.setdefault("ticket_times", []).append(time.time())
+                    st.success(f"تم تسجيل تذكرتك برقم {tid}. سيتواصل معك أحد المستشارين قريباً.")
+                    if current_user():
+                        st.caption("تقدر تتابع حالتها في أي وقت من صفحة «معاملاتي».")
+                    else:
+                        st.info(f"احتفظ برقم التذكرة ({tid}) ورقم موبايلك لمتابعة حالتها من صفحة «معاملاتي» بدون تسجيل دخول.")
+                    st.page_link("pages/My Tickets.py", label="تابع حالة تذكرتك", icon=":material/description:")
 
     with col_info:
         contact_box()
