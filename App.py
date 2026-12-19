@@ -333,7 +333,7 @@ with col_img:
 section("لماذا نحن؟")
 features = [
     ("fa-headset", "مستشار ذكي 24/7", "إجابات فورية واستشارات دقيقة مجهزة بالذكاء الاصطناعي على مدار الساعة."),
-    ("fa-file-contract", "عقود موثقة", "ضمان قانوني كامل لكافة المعاملات العقارية لضمان استثمارك بشكل آمن."),
+    ("fa-file-contract", "عقود موثقة إلكترونياً", "عقود إلكترونية منظمة بتوقيع وبصمة رقمية SHA-256 لكشف أي تعديل."),
     ("fa-gem", "تشطيبات فاخرة", "اختيارات حصرية من أفضل الوحدات ذات التشطيب المودرن والأولتر ألوكس."),
     ("fa-calculator", "تمويل مرن", "خطط سداد وأقساط مريحة تناسب مختلف الميزانيات بدفعات مقدمة بسيطة."),
 ]
@@ -352,13 +352,21 @@ for col, (n, t, d) in zip(st.columns(3), steps):
     col.markdown(f'<div class="card center"><div class="num">{n}</div><div class="t">{t}</div><div class="d">{d}</div></div>',
                  unsafe_allow_html=True)
 
+
+def _safe_bg_url(u):
+    u = (u or "").strip()
+    if u.startswith(("https://", "http://", "/")) and not any(ch in u for ch in "()\"' ;\n\r"):
+        return u
+    return ""
+
 # ─── عقارات مميزة ───
 section("عقارات مميزة")
 for col, prp in zip(st.columns(3), data["picked"]):
     comp = company_tag(prp.get("company_name"))
     p = safe(prp)
+    _img_url = _safe_bg_url(prp.get("main_image"))
     col.markdown(
-        f'<div class="card prop">{comp}<div class="prop-wrap"><div class="prop-img" style="background-image:url({p["main_image"]})">'
+        f'<div class="card prop">{comp}<div class="prop-wrap"><div class="prop-img" style="background-image:url({_img_url})">'
         f'<span class="tag">{p["type"]}</span></div></div><div class="prop-body">'
         f'<div class="t">{p["title"]}</div>'
         f'<div class="muted"><i class="fa-solid fa-location-dot"></i> {p["location"]}</div>'

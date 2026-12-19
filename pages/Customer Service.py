@@ -106,6 +106,7 @@ st.markdown("""
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Customer"]::before   { content: "\\f508"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Calculator"]::before { content: "\\f1ec"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Tickets"]::before    { content: "\\f15c"; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Contracts"]::before  { content: "\\f56c"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Admin"]::before      { content: "\\f1de"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Company"]::before    { content: "\\f1ad"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Login"]::before      { content: "\\f2f6"; }
@@ -264,13 +265,13 @@ st.markdown("""
 # ═══════════════════════════════════════════════════════════════
 @st.cache_data
 def load_props(version):
-    return [p for p in db.list_properties_legacy() if p.get("status") not in ("محجوزة", "مباعة")]
+    return db.list_properties_legacy()
 
 
 if DB_FILE.exists():
     PROPS = load_props(db.properties_version())
 else:
-    PROPS = [p for p in st.session_state.get("properties_list", []) if p.get("status") not in ("محجوزة", "مباعة")]
+    PROPS = st.session_state.get("properties_list", [])
 st.session_state.properties_list = PROPS
 
 # ═══════════════════════════════════════════════════════════════
@@ -299,10 +300,15 @@ with col_nav:
         st.page_link("pages/Properties.py", label="معرض العقارات")
         st.page_link("pages/Customer Service.py", label="المستشار الذكي")
         st.page_link("pages/Calculator.py", label="حاسبة التمويل")
-        st.page_link("pages/My Tickets.py", label="معاملاتي")
+        _cs_role = (st.session_state.get("user") or {}).get("role")
+        _is_staff = st.session_state.get("is_admin_logged_in", False) or _cs_role in ("company", "admin")
+        if not _is_staff:
+            st.page_link("pages/My Tickets.py", label="معاملاتي")
+        else:
+            st.page_link("pages/Contracts.py", label="العقود")
         if st.session_state.get("is_admin_logged_in", False):
             st.page_link("pages/Admin.py", label="لوحة الإدارة")
-        if (st.session_state.get("user") or {}).get("role") == "company":
+        if _cs_role == "company":
             st.page_link("pages/Company.py", label="لوحة الشركة")
 
 st.markdown("<hr style='margin: 10px 0 25px 0; border-color: var(--color-border);'>", unsafe_allow_html=True)
@@ -354,7 +360,7 @@ def p_line(p):
 CITY_ALIASES = [("مصر الجديده", "مصر الجديدة"), ("تجمع", "التجمع الخامس"), ("زايد", "الشيخ زايد"),
                 ("عاصمه", "العاصمة الإدارية"), ("معادي", "المعادي"), ("ساحل", "الساحل الشمالي"),
                 ("شروق", "الشروق"), ("نصر", "مدينة نصر"), ("اكتوبر", "6 أكتوبر")]
-TYPE_ALIASES = [("تاون", "تاون هاوس"), ("بنت", "بنتهاوس"), ("دوبلكس", "دوبلكس"), ("ستوديو", "استوديو"),
+TYPE_ALIASES = [("تاون", "تاون هاوس"), ("بنتهاوس", "بنتهاوس"), ("بنت هاوس", "بنتهاوس"), ("دوبلكس", "دوبلكس"), ("ستوديو", "استوديو"),
                 ("شاليه", "شاليه"), ("فيلا", "فيلا"), ("فلل", "فيلا"), ("شق", "شقة")]
 
 
@@ -768,8 +774,8 @@ def ask_gemini(text, active, history):
 
     # نكاشي بس الأسئلة المستقلة (ليها فلاتر واضحة أو متعلقة بوحدة مختارة)
     cache = _reply_cache()
-    cacheable = bool(active) or has_filters(parse_query(text))
-    ckey = (norm(text).strip(), active["id"] if active else None)
+    cacheable = (not history) and (bool(active) or has_filters(parse_query(text)))
+    ckey = (norm(text).strip(), active["id"] if active else None, db.properties_version())
     if cacheable and ckey in cache:
         st.session_state.pop("llm_error", None)
         return cache[ckey]
@@ -844,7 +850,7 @@ def ask_gemini(text, active, history):
 
     except Exception as e:
         error_text = f"{type(e).__name__}: {e}"
-        st.session_state["llm_error"] = error_text[:500]
+        st.session_state["llm_error"] = "تعذّر الاتصال بخدمة Gemini مؤقتاً. تم التحويل إلى المحرك المحلي."
         st.session_state["llm_note"] = f"{explain_error(e)} هذا رد من المحرك المحلي."
         print(f"[Aqarify Gemini Error] {error_text}")
         return None
@@ -1051,7 +1057,7 @@ def mini_card(p):
     p = safe(p)
     return (
         '<div class="mini-card">'
-        f'{comp}<div class="mini-img" style="background-image:url({p["main_image"]})"></div>'
+        f'{comp}<div class="mini-img" style="background-image:url({db.safe_css_url(p.get("main_image"))})"></div>'
         '<div class="mini-body">'
         f'<div class="mini-title">{p["title"]}</div>'
         f'<div class="mini-loc"><i class="fa-solid fa-location-dot"></i> {p["location"]}</div>'
@@ -1204,7 +1210,7 @@ with tab_ai:
             st.markdown(
                 '<div class="box">'
                 '<div class="box-title"><i class="fa-solid fa-circle-info" style="color:var(--color-accent)"></i> الوحدة المختارة</div>'
-                f'{company_tag(active.get("company_name"), "pill")}<div class="sel-img" style="background-image:url({sa["main_image"]})"></div>'
+                f'{company_tag(active.get("company_name"), "pill")}<div class="sel-img" style="background-image:url({db.safe_css_url(active.get("main_image"))})"></div>'
                 f'<div class="sel-title">{sa["title"]}</div>'
                 f'<div class="sel-loc"><i class="fa-solid fa-location-dot"></i> {sa["location"]} · وحدة #{sa["id"]}</div>'
                 f'<div class="sel-price">{sa["price"]} ج.م</div>'
@@ -1277,9 +1283,9 @@ with tab_human:
                     st.session_state.setdefault("ticket_times", []).append(time.time())
                     st.success(f"تم تسجيل تذكرتك برقم {tid}. سيتواصل معك أحد المستشارين قريباً.")
                     if current_user():
-                        st.caption("تقدر تتابع حالتها في أي وقت من صفحة «معاملاتي».")
+                        st.caption("تقدر تتابع حالتها في أي وقت من صفحة «تذاكري».")
                     else:
-                        st.info(f"احتفظ برقم التذكرة ({tid}) ورقم موبايلك لمتابعة حالتها من صفحة «معاملاتي» بدون تسجيل دخول.")
+                        st.info(f"احتفظ برقم التذكرة ({tid}) ورقم موبايلك لمتابعة حالتها من صفحة «تذاكري» بدون تسجيل دخول.")
                     st.page_link("pages/My Tickets.py", label="تابع حالة تذكرتك", icon=":material/description:")
 
     with col_info:

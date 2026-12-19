@@ -611,7 +611,7 @@ def card_html(p):
     heart = '<div class="prop-fav"><i class="fa-solid fa-heart"></i></div>' if p["id"] in st.session_state.favorites else ""
     return (
         '<div class="prop-card-box">'
-        f'<div class="prop-img-box"><div class="prop-img" style="background-image:url({img})"></div>'
+        f'<div class="prop-img-box"><div class="prop-img" style="background-image:url({db.safe_css_url(img)})"></div>'
         f'<div class="prop-badge">{p["type"]}</div>'
         f'<div class="prop-top-left">{heart}<div class="prop-status {st_cls}">{p["status"]}</div></div>'
         '<div class="prop-panel">'
@@ -647,9 +647,9 @@ def show_property_modal(p):
     ccomp = company_chip(p.get("company_name"))
     st.markdown(
         f'{ccomp}<div class="gal-grid">'
-        f'<div class="gal-img main" style="background-image:url({imgs[0]})"></div>'
-        f'<div class="gal-img" style="background-image:url({imgs[1]})"></div>'
-        f'<div class="gal-img" style="background-image:url({imgs[2]})"></div></div>'
+        f'<div class="gal-img main" style="background-image:url({db.safe_css_url(imgs[0])})"></div>'
+        f'<div class="gal-img" style="background-image:url({db.safe_css_url(imgs[1])})"></div>'
+        f'<div class="gal-img" style="background-image:url({db.safe_css_url(imgs[2])})"></div></div>'
         '<div class="dlg-head"><div>'
         f'<div class="dlg-title">{e["title"]}</div>'
         f'<div class="dlg-sub"><i class="fa-solid fa-location-dot"></i> {e["location"]} · وحدة #{e["id"]}</div></div>'
@@ -752,7 +752,7 @@ if _valid:
     st.markdown("<style>.block-container{padding-bottom:130px !important;}</style>", unsafe_allow_html=True)
     _by_id = {p["id"]: p for p in all_props}
     _thumbs = "".join(
-        f'<div class="cmp-thumb" style="background-image:url({safe(_by_id[i])["main_image"]})"></div>' for i in _valid
+        f'<div class="cmp-thumb" style="background-image:url({db.safe_css_url(_by_id[i].get("main_image"))})"></div>' for i in _valid
     )
     _thumbs += '<div class="cmp-thumb empty"><i class="fa-solid fa-plus"></i></div>' * (MAX_COMPARE - len(_valid))
     _hint = "جاهز للمقارنة" if len(_valid) >= 2 else "أضف وحدة أخرى على الأقل"

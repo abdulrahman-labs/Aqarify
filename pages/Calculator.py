@@ -371,7 +371,7 @@ with col_in:
         st.markdown(
             '<div class="box">'
             '<div class="box-title"><i class="fa-solid fa-house-circle-check"></i> الوحدة المختارة</div>'
-            f'{company_tag(prop.get("company_name"), "pill")}<div class="sel-img" style="background-image:url({sp["main_image"]})"></div>'
+            f'{company_tag(prop.get("company_name"), "pill")}<div class="sel-img" style="background-image:url({db.safe_css_url(prop.get("main_image"))})"></div>'
             f'<div class="sel-title">{sp["title"]}</div>'
             f'<div class="sel-loc"><i class="fa-solid fa-location-dot"></i> {sp["location"]} · وحدة #{sp["id"]}</div>'
             f'<div class="sel-price">{sp["price"]} ج.م</div>'
@@ -444,7 +444,7 @@ with col_out:
             st.caption(f"عدد الأقساط المستحقة حتى اليوم: {auto_n}")
     else:
         with c_manual:
-            paid_k = st.slider("عدد الأقساط المسددة حتى الآن", 0, n, value=n // 3)
+            paid_k = st.slider("عدد الأقساط المسددة حتى الآن", 0, n, value=0)
 
     paid_total = down + pmt * paid_k
     remaining = total_payable - paid_total

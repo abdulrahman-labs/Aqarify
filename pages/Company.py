@@ -357,7 +357,7 @@ with tab_units:
                                format_func=lambda i: f"#{i} · {BY_ID[i]['title']} · {BY_ID[i]['location']}")
             cur = BY_ID[uid]
             st.markdown(f'<div style="height:130px;width:220px;border-radius:14px;margin-bottom:12px;background-size:cover;'
-                        f'background-position:center;background-color:var(--color-border);background-image:url({esc(cur["main_image"])})"></div>',
+                        f'background-position:center;background-color:var(--color-border);background-image:url({db.safe_css_url(cur.get("main_image"))})"></div>',
                         unsafe_allow_html=True)
             data = ut.unit_form(f"co_edit_form_{uid}", cur, TYPES, CITIES, FEATURE_OPTS)
             if data:
@@ -461,14 +461,18 @@ with tab_tickets:
                     body = contract_pdf.build_contract_html(
                         company["name"], prop, cur_t["name"], cur_t["phone"], c_price, c_down, c_years
                     )
-                    new_cid, new_code = contracts.create_draft(
-                        CID, current_user["id"], cur_t["name"], c_price, c_down, c_years, body,
-                        buyer_user_id=cur_t["user_id"], buyer_phone=cur_t["phone"],
-                        property_id=cur_t.get("property_id"), property_title=prop_label(cur_t),
-                        ticket_id=cur_t["pk"],
-                    )
-                    ss["selected_contract_id"] = new_cid
-                    st.switch_page("pages/Contracts.py")
+                    try:
+                        new_cid, new_code = contracts.create_draft(
+                            CID, current_user["id"], cur_t["name"], c_price, c_down, c_years, body,
+                            buyer_user_id=cur_t["user_id"], buyer_phone=cur_t["phone"],
+                            property_id=cur_t.get("property_id"), property_title=prop_label(cur_t),
+                            ticket_id=cur_t["pk"],
+                        )
+                    except ValueError as e:
+                        st.error(str(e))
+                    else:
+                        ss["selected_contract_id"] = new_cid
+                        st.switch_page("pages/Contracts.py")
 
 # ═══════════════════════════════════════════════════════════════
 # 9) بيانات الشركة (الاسم بيعدّله الأدمن بس)

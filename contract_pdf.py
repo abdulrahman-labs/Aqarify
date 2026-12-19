@@ -38,7 +38,13 @@ def _ensure_arabic_font():
     global _FONT_NAME
     if _FONT_NAME != "Helvetica":
         return _FONT_NAME
-    candidates = [
+    fonts_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+    local_fonts = []
+    if os.path.isdir(fonts_dir):
+        for fn in sorted(os.listdir(fonts_dir)):
+            if fn.lower().endswith(".ttf"):
+                local_fonts.append(os.path.join(fonts_dir, fn))
+    candidates = local_fonts + [
         r"C:\Windows\Fonts\tahoma.ttf",
         r"C:\Windows\Fonts\arial.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -57,7 +63,7 @@ def _ensure_arabic_font():
 
 
 def _ar(text, wrap_width=None):
-    """تشكيل وعكس النص العربي للعرض الصحيح في ReportLab."""
+    """تشكيل وعكس النص العربي للعرض الصحيح في ReportLab مع تهريب رموز XML."""
     s = str(text or "")
     if not s:
         return ""
@@ -66,9 +72,21 @@ def _ar(text, wrap_width=None):
         for raw_line in s.splitlines():
             wrapped = textwrap.wrap(raw_line, width=wrap_width) or [""]
             for w in wrapped:
-                lines.append(get_display(arabic_reshaper.reshape(w)))
+                lines.append(html.escape(get_display(arabic_reshaper.reshape(w))))
         return "<br/>".join(lines)
-    return get_display(arabic_reshaper.reshape(s))
+    return html.escape(get_display(arabic_reshaper.reshape(s)))
+
+
+def _parse_start_date(contract):
+    """يقرأ تاريخ بداية الأقساط المثبت في العقد (أو تاريخ الإنشاء كاحتياطي)."""
+    for key in ("start_date", "created_at"):
+        raw = str((contract or {}).get(key) or "").strip()[:10]
+        if raw:
+            try:
+                return date.fromisoformat(raw)
+            except ValueError:
+                continue
+    return date.today()
 
 
 # ─── نفس منطق جدول الأقساط في Calculator.py ───
@@ -142,7 +160,7 @@ def build_contract_html(company_name, prop, buyer_name, buyer_phone, price, down
   <ol>
     <li>يلتزم الطرف الأول بتسليم الوحدة بالحالة والمواصفات المتفق عليها في الموعد المحدد ما لم يطرأ تأخير قهري.</li>
     <li>يلتزم الطرف الثاني بسداد الأقساط في مواعيد استحقاقها الموضحة بملحق السداد.</li>
-    <li>يخضع هذا العقد لأحكام القانون المصري، ويمثل عقد حجز وبيع ابتدائي إلكتروني يحقق شروط الارتباط بالموقّع وكشف أي تعديل لاحق وفق قانون التوقيع الإلكتروني رقم 15 لسنة 2004، مع بقاء التسجيل الرسمي والشهر العقاري خطوة لاحقة لنقل الملكية النهائية.</li>
+    <li>يخضع هذا العقد لأحكام القانون المصري، ويمثل عقد حجز وبيع ابتدائي بنموذج توقيع إلكتروني بسيط مع آلية كشف التلاعب (SHA-256) لأغراض التوثيق الرقمي على المنصة، ولا يُغني عن التوثيق أو التصديق الرسمي لدى جهات التصديق المعتمدة والشهر العقاري لنقل الملكية النهائية.</li>
   </ol>
 </div>
 """.strip()
@@ -204,7 +222,7 @@ def generate_contract_pdf(contract, company_name, signatures, verify_url=""):
     story.append(Paragraph(_ar("ملحق (1): ملخص جدول الأقساط (أول 12 قسطاً + الأخير)"), s_head))
     story.append(Spacer(1, 6))
 
-    plan = build_installment_plan(contract["price"], contract["down_payment"], contract["years"])
+    plan = build_installment_plan(contract["price"], contract["down_payment"], contract["years"], start=_parse_start_date(contract))
     rows = plan["rows"]
     sample_rows = rows[:12] + ([rows[-1]] if len(rows) > 12 else [])
     tbl_data = [[
@@ -275,7 +293,7 @@ def generate_contract_pdf(contract, company_name, signatures, verify_url=""):
         story.append(Spacer(1, 8))
         story.append(_make_qr_image(verify_url))
         story.append(Spacer(1, 6))
-        story.append(Paragraph(verify_url, s_sub))
+        story.append(Paragraph(html.escape(verify_url), s_sub))
 
     doc.build(story)
     return buf.getvalue()

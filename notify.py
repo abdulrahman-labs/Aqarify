@@ -76,7 +76,6 @@ def _send(msg, recipients):
     port = int(os.environ.get("SMTP_PORT", "587"))
     user = os.environ.get("SMTP_USER", "")
     password = os.environ.get("SMTP_PASSWORD", "")
-    msg["To"] = ", ".join(recipients)
     if port == 465:
         server = smtplib.SMTP_SSL(host, port, timeout=15)
     else:
@@ -86,7 +85,12 @@ def _send(msg, recipients):
             server.starttls()
         if user:
             server.login(user, password)
-        server.send_message(msg)
+        for rcpt in recipients:
+            if "To" in msg:
+                msg.replace_header("To", rcpt)
+            else:
+                msg["To"] = rcpt
+            server.send_message(msg)
     finally:
         try:
             server.quit()

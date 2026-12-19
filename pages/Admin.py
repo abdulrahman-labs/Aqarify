@@ -439,7 +439,7 @@ with tab_units:
                                format_func=lambda i: f"#{i} · {BY_ID[i]['title']} · {BY_ID[i]['location']}")
             cur = BY_ID[uid]
             st.markdown(f'<div style="height:130px;width:220px;border-radius:14px;margin-bottom:12px;background-size:cover;'
-                        f'background-position:center;background-color:var(--color-border);background-image:url({esc(cur["main_image"])})"></div>',
+                        f'background-position:center;background-color:var(--color-border);background-image:url({db.safe_css_url(cur.get("main_image"))})"></div>',
                         unsafe_allow_html=True)
             data = unit_form(f"edit_form_{uid}", cur)
             if data:

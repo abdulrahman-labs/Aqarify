@@ -304,7 +304,7 @@ st.markdown(f"""
 
 <div class="feat-bar">
     <div class="feat"><div class="ft"><div class="t1">أكبر مجموعة من العقارات</div><div class="t2">خيارات متنوعة تناسب احتياجاتك</div></div><span class="ic"><svg viewBox="0 0 24 24"><path d="M5 21V8.5L12 4l7 4.5V21"/><path d="M3 21h18"/><path d="M9.5 21v-5.5h5V21"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg></span></div>
-    <div class="feat"><div class="ft"><div class="t1">دعم فني على مدار الساعة</div><div class="t2">نحن دائماً في خدمتك</div></div><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4" height="6" rx="1.6"/><rect x="17" y="13" width="4" height="6" rx="1.6"/><path d="M20 19c0 1.6-1.6 2.4-4.5 2.4"/></svg></span></div>
+    <div class="feat"><div class="ft"><div class="t1">دعم فني متخصص</div><div class="t2">الأحد إلى الخميس، 9 ص إلى 6 م</div></div><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4" height="6" rx="1.6"/><rect x="17" y="13" width="4" height="6" rx="1.6"/><path d="M20 19c0 1.6-1.6 2.4-4.5 2.4"/></svg></span></div>
     <div class="feat"><div class="ft"><div class="t1">أمان وموثوقية في كل خطوة</div><div class="t2">بياناتك في أيدٍ أمينة</div></div><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.4 3.1 7.9 7.5 9.5 4.4-1.6 7.5-5.1 7.5-9.5V6z"/><path d="m8.8 12 2.4 2.4 4-4.4"/></svg></span></div>
 </div>
 """, unsafe_allow_html=True)

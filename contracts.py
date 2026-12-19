@@ -17,7 +17,7 @@ import hmac
 import json
 import re
 import secrets
-from datetime import datetime
+from datetime import date, datetime
 
 import db
 
@@ -52,6 +52,7 @@ def init_contract_tables():
                 price          REAL NOT NULL,
                 down_payment   REAL NOT NULL,
                 years          INTEGER NOT NULL,
+                start_date     TEXT NOT NULL DEFAULT '',
                 body_html      TEXT NOT NULL,
                 doc_hash       TEXT,
                 verify_token   TEXT,
@@ -91,6 +92,9 @@ def init_contract_tables():
             );
             CREATE INDEX IF NOT EXISTS idx_ev_contract ON contract_events(contract_id);
         """)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(contracts)")}
+        if "start_date" not in cols:
+            conn.execute("ALTER TABLE contracts ADD COLUMN start_date TEXT NOT NULL DEFAULT ''")
         conn.commit()
     finally:
         conn.close()
@@ -115,12 +119,15 @@ def _log(conn, contract_id, actor_id, action, details=""):
 
 def compute_hash(c):
     """SHA-256 لمحتوى العقد وشروطه الجوهرية. أي تغيير بعد الإرسال = هاش مختلف."""
-    payload = json.dumps({
+    data = {
         "code": c["code"], "version": c["version"], "company_id": c["company_id"],
         "property_id": c["property_id"], "buyer_user_id": c["buyer_user_id"],
         "price": float(c["price"]), "down_payment": float(c["down_payment"]),
         "years": int(c["years"]), "body": c["body_html"],
-    }, sort_keys=True, ensure_ascii=False)
+    }
+    if c.get("start_date"):
+        data["start_date"] = str(c["start_date"])
+    payload = json.dumps(data, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -147,26 +154,49 @@ def _row(conn, cid):
     return dict(r) if r else None
 
 
+def _property_conflict(conn, property_id, exclude_contract_id=None):
+    """يرجّع رسالة منع لو الوحدة محجوزة/مباعة أو عليها عقد نشط آخر، وإلا None."""
+    if not property_id:
+        return None
+    p = conn.execute("SELECT status FROM properties WHERE id = ?", (property_id,)).fetchone()
+    if p and p["status"] in ("محجوزة", "مباعة"):
+        return f"هذه الوحدة {p['status']} بالفعل ولا يمكن إنشاء أو توقيع عقد جديد عليها."
+    ex = int(exclude_contract_id or 0)
+    other = conn.execute(
+        "SELECT code, status FROM contracts WHERE property_id = ? "
+        "AND status IN (?,?,?) AND id != ? LIMIT 1",
+        (property_id, DRAFT, SENT, COMPLETED, ex),
+    ).fetchone()
+    if other:
+        return f"يوجد عقد نشط ({other['code']} — {other['status']}) على هذه الوحدة بالفعل."
+    return None
+
+
 # ═══════════════════════════════════════════════════════════════
 # إنشاء وتعديل المسودة (الشركة)
 # ═══════════════════════════════════════════════════════════════
 def create_draft(company_id, actor_id, buyer_name, price, down_payment, years, body_html,
                  buyer_user_id=None, buyer_phone="", property_id=None, property_title=None,
-                 ticket_id=None, version=1, parent_id=None):
-    """يرجّع (id, code). الشرط: السعر > 0 والمقدم بين 0 والسعر."""
+                 ticket_id=None, version=1, parent_id=None, start_date=None):
+    """يرجّع (id, code). الشرط: السعر > 0 والمقدم بين 0 والسعر والوحدة متاحة."""
     if price <= 0 or not (0 <= down_payment <= price) or years < 1:
         raise ValueError("بيانات مالية غير صحيحة.")
+    start_str = str(start_date or date.today().isoformat())[:10]
     conn = db.get_conn()
     try:
         with conn:
             conn.execute("BEGIN IMMEDIATE")   # يمنع تكرار الكود
+            _expire_stale(conn)
+            conflict = _property_conflict(conn, property_id, exclude_contract_id=parent_id)
+            if conflict:
+                raise ValueError(conflict)
             code = _next_code(conn)
             cur = conn.execute(
                 "INSERT INTO contracts (code, version, parent_id, ticket_id, property_id, property_title, "
-                "company_id, buyer_user_id, buyer_name, buyer_phone, price, down_payment, years, body_html) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "company_id, buyer_user_id, buyer_name, buyer_phone, price, down_payment, years, start_date, body_html) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (code, version, parent_id, ticket_id, property_id, property_title, company_id,
-                 buyer_user_id, buyer_name.strip(), buyer_phone, price, down_payment, years, body_html))
+                 buyer_user_id, buyer_name.strip(), buyer_phone, price, down_payment, years, start_str, body_html))
             _log(conn, cur.lastrowid, actor_id, "created", f"نسخة {version}")
         return cur.lastrowid, code
     finally:
@@ -212,6 +242,10 @@ def send_contract(cid, company_id, seller_user, signature_image, ip="", user_age
                 return False, "العقد اتبعت قبل كده ولا يمكن تعديله."
             if not c["buyer_user_id"]:
                 return False, "اختر حساب المشتري قبل الإرسال (لازم يكون مسجّل دخول ليوقّع)."
+            _expire_stale(conn)
+            conflict = _property_conflict(conn, c["property_id"], exclude_contract_id=cid)
+            if conflict:
+                return False, conflict
             h = compute_hash(c)
             token = secrets.token_urlsafe(16)
             conn.execute(
@@ -251,13 +285,19 @@ def sign_as_buyer(cid, buyer_user, signature_image, ip="", user_agent=""):
             if not hmac.compare_digest(compute_hash(c), c["doc_hash"] or ""):
                 _log(conn, cid, buyer_user["id"], "tamper_detected", "الهاش غير مطابق عند التوقيع")
                 return False, "تم اكتشاف تغيير في محتوى العقد بعد إرساله. لا يمكن التوقيع."
+            conflict = _property_conflict(conn, c["property_id"], exclude_contract_id=cid)
+            if conflict:
+                return False, conflict
             conn.execute(
                 "INSERT INTO contract_signatures (contract_id, signer_user_id, signer_role, signer_name, "
                 "doc_hash, signature_image, ip, user_agent) VALUES (?,?,?,?,?,?,?,?)",
                 (cid, buyer_user["id"], "buyer", buyer_user["name"], c["doc_hash"], img, ip, user_agent[:300]))
             conn.execute("UPDATE contracts SET status = ?, completed_at = datetime('now','localtime') WHERE id = ?",
                          (COMPLETED, cid))
-            _log(conn, cid, buyer_user["id"], "signed_buyer", "اكتمل العقد")
+            if c.get("property_id"):
+                conn.execute("UPDATE properties SET status = 'محجوزة' WHERE id = ?", (c["property_id"],))
+                db._bump_version(conn)
+            _log(conn, cid, buyer_user["id"], "signed_buyer", "اكتمل العقد وتم حجز الوحدة")
         return True, "تم توقيع العقد بنجاح."
     finally:
         conn.close()
@@ -308,7 +348,7 @@ def revise_contract(cid, company_id, actor_id, **changes):
         changes.get("price", c["price"]), changes.get("down_payment", c["down_payment"]),
         changes.get("years", c["years"]), changes.get("body_html", c["body_html"]),
         buyer_user_id=c["buyer_user_id"], buyer_phone=c["buyer_phone"], property_id=c["property_id"],
-        property_title=c["property_title"], ticket_id=c["ticket_id"], version=c["version"] + 1, parent_id=cid)
+        property_title=c["property_title"], ticket_id=c["ticket_id"], version=c["version"] + 1, parent_id=cid, start_date=c.get("start_date") or None)
     conn = db.get_conn()
     try:
         with conn:

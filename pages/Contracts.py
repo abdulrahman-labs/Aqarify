@@ -69,6 +69,7 @@ st.markdown("""
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Contracts"]::before  { content: "\\f56c"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Admin"]::before      { content: "\\f1de"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Company"]::before    { content: "\\f1ad"; }
+    .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Account"]::before    { content: "\\f007"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Login"]::before      { content: "\\f2f6"; }
     .st-key-topnav [data-testid="stPageLink-NavLink"]:hover { color: var(--color-accent) !important; }
     .st-key-topnav [data-testid="stPageLink-NavLink"][href*="Contracts"] { color: var(--color-accent) !important; }
@@ -120,7 +121,10 @@ with col_nav:
             st.page_link("pages/Company.py", label="لوحة الشركة")
         if ss.get("is_admin_logged_in", False):
             st.page_link("pages/Admin.py", label="لوحة الإدارة")
-        st.page_link("pages/Login.py", label="حسابي" if user else "تسجيل الدخول")
+        if user:
+            st.page_link("pages/Account.py", label="حسابي")
+        else:
+            st.page_link("pages/Login.py", label="تسجيل الدخول")
 
 st.markdown("<hr style='margin: 10px 0 25px 0; border-color: var(--color-border);'>", unsafe_allow_html=True)
 
@@ -163,8 +167,14 @@ if not user:
 
 
 def _canvas_to_b64(canvas_res, cache_key):
+    if canvas_res is None:
+        return ss.get(cache_key, "")
+    json_data = getattr(canvas_res, "json_data", None)
+    if isinstance(json_data, dict) and not json_data.get("objects"):
+        ss.pop(cache_key, None)
+        return ""
     try:
-        arr = canvas_res.image_data if canvas_res is not None else None
+        arr = canvas_res.image_data
     except Exception:
         arr = None
     if arr is not None and (arr[:, :, :3] < 245).any():
@@ -176,6 +186,19 @@ def _canvas_to_b64(canvas_res, cache_key):
         ss[cache_key] = b64
         return b64
     return ss.get(cache_key, "")
+
+
+def _verify_password(email, password, scope_key):
+    """يتحقق من كلمة المرور مع حد محاولات (نفس أسلوب صفحة الحساب)."""
+    lock_key = f"sign-pw:{scope_key}"
+    wait = auth.lock_remaining(lock_key)
+    if wait > 0:
+        return False, f"محاولات كثيرة. جرّب بعد {wait} ثانية."
+    if not auth.authenticate(email, password):
+        auth.register_failure(lock_key)
+        return False, "كلمة المرور غير صحيحة."
+    auth.clear_failures(lock_key)
+    return True, ""
 
 
 def _client_meta():
@@ -266,7 +289,7 @@ with st.expander("عرض نص العقد الكامل", expanded=True):
     st.markdown(c["body_html"], unsafe_allow_html=True)
 
 # تحميل PDF
-pdf_bytes = contract_pdf.generate_contract_pdf(c, company_name, sigs, _verify_url_for(c))
+pdf_bytes = contract_pdf.generate_contract_pdf(c, company_name, sigs, _full_verify_url(c))
 st.download_button(
     "تحميل العقد PDF (شامل شهادة الإتمام وQR)",
     data=pdf_bytes,
@@ -323,10 +346,11 @@ if role == "company":
         )
         sig_s_cached = _canvas_to_b64(canvas_s, f"sig_cache_s_{cid}")
         if st.button("توقيع وإرسال للمشتري", type="primary", icon=":material/send:", key=f"s_send_{cid}"):
+            pw_ok, pw_msg = _verify_password(user["email"], pw_s, f"seller:{user['id']}") if consent_s else (False, "")
             if not consent_s:
                 st.error("يجب الموافقة على الإقرار أولاً.")
-            elif not auth.authenticate(user["email"], pw_s):
-                st.error("كلمة المرور غير صحيحة.")
+            elif not pw_ok:
+                st.error(pw_msg)
             else:
                 ip, ua = _client_meta()
                 ok, msg = contracts.send_contract(cid, user["company_id"], user, sig_s_cached, ip=ip, user_agent=ua)
@@ -334,7 +358,7 @@ if role == "company":
                     ss.pop(f"sig_cache_s_{cid}", None)
                     updated_c = contracts.get_contract(cid, company_id=user["company_id"])
                     updated_sigs = contracts.get_signatures(cid)
-                    pdf_sent = contract_pdf.generate_contract_pdf(updated_c, company_name, updated_sigs, _verify_url_for(updated_c))
+                    pdf_sent = contract_pdf.generate_contract_pdf(updated_c, company_name, updated_sigs, _full_verify_url(updated_c))
                     notify.contract_sent(cid, pdf_sent)
                     st.success(msg)
                     st.rerun()
@@ -358,6 +382,28 @@ if role == "company":
 # ─── إجراءات المشتري (العميل) ───
 if role == "user" and c["status"] == contracts.SENT:
     st.markdown("### توقيع المشتري الإلكتروني")
+    _plan_b = contract_pdf.build_installment_plan(
+        c["price"], c["down_payment"], c["years"],
+        start=contract_pdf._parse_start_date(c)
+    )
+    _rows_b = _plan_b["rows"]
+    _shown_b = _rows_b[:12] + ([_rows_b[-1]] if len(_rows_b) > 12 else [])
+    with st.expander(f"عرض ملحق السداد ({len(_rows_b)} قسط شهري)", expanded=True):
+        st.caption(f"المقدم: {c['down_payment']:,.0f} ج.م | القسط الشهري: {_plan_b['pmt']:,.0f} ج.م")
+        st.dataframe(
+            [
+                {
+                    "رقم القسط": r["k"],
+                    "تاريخ الاستحقاق": r["due"].isoformat(),
+                    "قيمة القسط (ج.م)": f"{r['pmt']:,.0f}",
+                }
+                for r in _shown_b
+            ],
+            hide_index=True,
+            use_container_width=True,
+        )
+        if len(_rows_b) > 12:
+            st.caption("معروض أول 12 قسطاً والقسط الأخير؛ الجدول الكامل متاح في نسخة الـ PDF.")
     consent_b = st.checkbox("أقر بأنني قرأت العقد كاملاً وملحق السداد، وأوافق على التوقيع إلكترونياً.", key=f"b_cons_{cid}")
     pw_b = st.text_input("تأكيد كلمة المرور الخاصة بحسابك", type="password", key=f"b_pw_{cid}")
     canvas_b = st_canvas(
@@ -369,10 +415,11 @@ if role == "user" and c["status"] == contracts.SENT:
     col_b1, col_b2 = st.columns(2)
     with col_b1:
         if st.button("اعتماد وتوقيع العقد نهائياً", type="primary", icon=":material/draw:", key=f"b_sign_{cid}"):
+            pw_ok, pw_msg = _verify_password(user["email"], pw_b, f"buyer:{user['id']}") if consent_b else (False, "")
             if not consent_b:
                 st.error("يجب تأكيد قراءة العقد والموافقة عليه.")
-            elif not auth.authenticate(user["email"], pw_b):
-                st.error("كلمة المرور غير صحيحة.")
+            elif not pw_ok:
+                st.error(pw_msg)
             else:
                 ip, ua = _client_meta()
                 ok, msg = contracts.sign_as_buyer(cid, user, sig_b_cached, ip=ip, user_agent=ua)
@@ -381,7 +428,7 @@ if role == "user" and c["status"] == contracts.SENT:
                     _mark_property_reserved(c.get("property_id"))
                     updated_c = contracts.get_contract(cid, buyer_user_id=user["id"])
                     updated_sigs = contracts.get_signatures(cid)
-                    pdf_done = contract_pdf.generate_contract_pdf(updated_c, company_name, updated_sigs, _verify_url_for(updated_c))
+                    pdf_done = contract_pdf.generate_contract_pdf(updated_c, company_name, updated_sigs, _full_verify_url(updated_c))
                     notify.contract_completed(cid, pdf_done)
                     st.success(msg + " تم حجز الوحدة باسمك وإصدار شهادة الإتمام.")
                     st.rerun()
