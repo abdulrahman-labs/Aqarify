@@ -1,4 +1,5 @@
 """جدول مقارنة الوحدات (بيتعرض جوه نافذة منبثقة في معرض العقارات)."""
+import db
 from utils import company_chip, esc
 
 FIN_RANK = {"ألترا سوبر لوكس": 4, "سوبر لوكس": 3, "تشطيب كامل": 2, "نصف تشطيب": 1}
@@ -48,7 +49,7 @@ def best_set(val, mode, items):
 def build_table(items):
     head_cells = "".join(
         f'<th>{company_chip(p.get("company_name"))}'
-        f'<div class="cmp-img" style="background-image:url({esc(p["main_image"])})"></div>'
+        f'<div class="cmp-img" style="background-image:url({db.safe_css_url(p.get("main_image"))})"></div>'
         f'<div class="cmp-title">{esc(p["title"])}</div>'
         f'<div class="cmp-loc"><i class="fa-solid fa-location-dot"></i> {esc(p["location"])} · #{p["id"]}</div></th>'
         for p in items)

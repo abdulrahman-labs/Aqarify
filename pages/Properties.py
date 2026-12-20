@@ -427,7 +427,7 @@ def load_properties(version):
     return db.list_properties_legacy()
 
 
-if not DB_FILE.exists():
+if not db.is_ready():
     st.error("قاعدة البيانات غير موجودة. شغّل: python migrate.py")
     st.stop()
 
@@ -807,7 +807,11 @@ with st.container(key="filters_card"):
 
     st.markdown('<div class="filter-sep"></div>', unsafe_allow_html=True)
     r2 = st.columns([2, 1, 1.2, 1, 1])
-    f_price = r2[0].slider("نطاق السعر (مليون ج.م)", MIN_M, MAX_M, (MIN_M, MAX_M), step=0.5, key="f_price")
+    if MIN_M < MAX_M:
+        f_price = r2[0].slider("نطاق السعر (مليون ج.م)", MIN_M, MAX_M, (MIN_M, MAX_M), step=0.5, key="f_price")
+    else:
+        r2[0].caption(f"السعر المتاح: {MIN_M:g} مليون ج.م")
+        f_price = (MIN_M, MAX_M)
     f_beds = r2[1].selectbox("غرف النوم", BEDS_OPTS, key="f_beds")
     f_sort = r2[2].selectbox("الترتيب", SORT_OPTS, key="f_sort")
     f_fav = r2[3].toggle("المفضلة فقط", key="f_fav")

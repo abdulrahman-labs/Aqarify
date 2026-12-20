@@ -268,7 +268,7 @@ def load_props(version):
     return db.list_properties_legacy()
 
 
-if DB_FILE.exists():
+if db.is_ready():
     PROPS = load_props(db.properties_version())
 else:
     PROPS = st.session_state.get("properties_list", [])
@@ -592,7 +592,7 @@ def local_reply(text, active):
     if any(w in t for w in ("مرحبا", "اهلا", "السلام", "هاي", "صباح", "مساء")):
         prices = [p["price_val"] for p in PROPS]
         return (f"أهلاً وسهلاً بك في منصة Aqarify! يسعدني مساعدتك. "
-                f"لدينا **{len(PROPS)}** وحدة عقارية حقيقية تبدأ أسعارها من **{money(min(prices))} ج.م**.\n\n"
+                f"لدينا **{len(PROPS)}** وحدة عقارية مسجّلة تبدأ أسعارها من **{money(min(prices))} ج.م**.\n\n"
                 "اخبرني بالمنطقة، عدد الغرف، أو الميزانية المناسبة لك وسأقدم لك أفضل الترشيحات فوراً!"), []
 
     # 2. الاستعلام بالوحدة المحددة حالياً
@@ -1283,9 +1283,9 @@ with tab_human:
                     st.session_state.setdefault("ticket_times", []).append(time.time())
                     st.success(f"تم تسجيل تذكرتك برقم {tid}. سيتواصل معك أحد المستشارين قريباً.")
                     if current_user():
-                        st.caption("تقدر تتابع حالتها في أي وقت من صفحة «تذاكري».")
+                        st.caption("تقدر تتابع حالتها في أي وقت من صفحة «معاملاتي».")
                     else:
-                        st.info(f"احتفظ برقم التذكرة ({tid}) ورقم موبايلك لمتابعة حالتها من صفحة «تذاكري» بدون تسجيل دخول.")
+                        st.info(f"احتفظ برقم التذكرة ({tid}) ورقم موبايلك لمتابعة حالتها من صفحة «معاملاتي» بدون تسجيل دخول.")
                     st.page_link("pages/My Tickets.py", label="تابع حالة تذكرتك", icon=":material/description:")
 
     with col_info:

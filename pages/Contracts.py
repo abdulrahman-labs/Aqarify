@@ -221,7 +221,13 @@ def _full_verify_url(c):
     rel = _verify_url_for(c)
     if not rel:
         return ""
-    base = os.environ.get("APP_BASE_URL", "http://localhost:8501").rstrip("/")
+    base = os.environ.get("APP_BASE_URL")
+    if not base:
+        try:
+            base = st.secrets.get("APP_BASE_URL")
+        except Exception:
+            base = None
+    base = (base or "http://localhost:8501").rstrip("/")
     return f"{base}/Contracts{rel}"
 
 
@@ -288,11 +294,10 @@ if c["status"] == contracts.REJECTED and c.get("reject_reason"):
 with st.expander("عرض نص العقد الكامل", expanded=True):
     st.markdown(c["body_html"], unsafe_allow_html=True)
 
-# تحميل PDF
-pdf_bytes = contract_pdf.generate_contract_pdf(c, company_name, sigs, _full_verify_url(c))
+# تحميل PDF (يُولَّد فقط عند الضغط لتسريع الصفحة)
 st.download_button(
     "تحميل العقد PDF (شامل شهادة الإتمام وQR)",
-    data=pdf_bytes,
+    data=lambda _c=dict(c), _cn=company_name, _sg=list(sigs), _vu=_full_verify_url(c): contract_pdf.generate_contract_pdf(_c, _cn, _sg, _vu),
     file_name=f"{c['code']}_v{c['version']}.pdf",
     mime="application/pdf",
     icon=":material/picture_as_pdf:",

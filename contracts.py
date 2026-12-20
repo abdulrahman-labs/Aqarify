@@ -209,10 +209,21 @@ def update_draft(cid, company_id, actor_id, **fields):
     fields = {k: v for k, v in fields.items() if k in allowed}
     if not fields:
         return False
-    sets = ", ".join(f"{k} = ?" for k in fields)   # الأعمدة من قائمة ثابتة، مش من مدخل المستخدم
     conn = db.get_conn()
     try:
         with conn:
+            cur_row = conn.execute(
+                "SELECT price, down_payment, years FROM contracts WHERE id = ? AND company_id = ? AND status = ?",
+                (cid, company_id, DRAFT),
+            ).fetchone()
+            if not cur_row:
+                return False
+            new_price = fields.get("price", cur_row["price"])
+            new_down = fields.get("down_payment", cur_row["down_payment"])
+            new_years = fields.get("years", cur_row["years"])
+            if new_price <= 0 or not (0 <= new_down <= new_price) or new_years < 1:
+                raise ValueError("بيانات مالية غير صحيحة (يجب أن يكون السعر > 0 والمقدم بين 0 والسعر).")
+            sets = ", ".join(f"{k} = ?" for k in fields)   # الأعمدة من قائمة ثابتة، مش من مدخل المستخدم
             cur = conn.execute(f"UPDATE contracts SET {sets} WHERE id = ? AND company_id = ? AND status = ?",
                                (*fields.values(), cid, company_id, DRAFT))
             if cur.rowcount:
