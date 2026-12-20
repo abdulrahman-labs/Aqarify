@@ -10,7 +10,7 @@ import streamlit.components.v1 as components
 import db
 import session
 import settings
-from utils import company_tag, safe
+from utils import company_tag, floor_text, money, safe
 
 try:
     from dotenv import load_dotenv
@@ -343,14 +343,6 @@ def norm(t):
     for a, b in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ة", "ه"), ("ى", "ي"), ("ؤ", "و"), ("ئ", "ي")):
         t = t.replace(a, b)
     return re.sub(r"[\u064B-\u0652]", "", t)
-
-
-def floor_text(p):
-    return "أرضي" if p.get("floor") in (None, 0) else f"الدور {p['floor']}"
-
-
-def money(v):
-    return f"{int(v):,}"
 
 
 def p_line(p):

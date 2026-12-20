@@ -1,16 +1,8 @@
 """جدول مقارنة الوحدات (بيتعرض جوه نافذة منبثقة في معرض العقارات)."""
 import db
-from utils import company_chip, esc
+from utils import company_chip, esc, floor_text, money
 
 FIN_RANK = {"ألترا سوبر لوكس": 4, "سوبر لوكس": 3, "تشطيب كامل": 2, "نصف تشطيب": 1}
-
-
-def money(v):
-    return f"{int(round(v)):,}"
-
-
-def floor_text(p):
-    return "أرضي" if p.get("floor") in (None, 0) else f"الدور {p['floor']}"
 
 
 def monthly(p):

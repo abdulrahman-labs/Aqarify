@@ -6,7 +6,7 @@ import streamlit as st
 
 import db
 import session
-from utils import company_tag, safe
+from utils import company_tag, money, safe
 
 st.set_page_config(
     page_title="حاسبة التمويل | Aqarify",
@@ -214,7 +214,7 @@ def load_props(version):
     return [p for p in db.list_properties_legacy() if p.get("status") not in ("محجوزة", "مباعة")]
 
 
-PROPS = load_props(db.properties_version()) if DB_FILE.exists() else st.session_state.get("properties_list", [])
+PROPS = load_props(db.properties_version()) if db.is_ready() else st.session_state.get("properties_list", [])
 BY_ID = {p["id"]: p for p in PROPS}
 ss = st.session_state
 
@@ -265,10 +265,6 @@ st.markdown("<hr style='margin: 10px 0 25px 0; border-color: var(--color-border)
 # ===== LOGIC START =====
 FREQS = {"شهري": 12, "ربع سنوي": 4, "نصف سنوي": 2, "سنوي": 1}
 UNIT_NAME = {12: "شهرياً", 4: "كل 3 شهور", 2: "كل 6 شهور", 1: "سنوياً"}
-
-
-def money(v):
-    return f"{int(round(v)):,}"
 
 
 def add_months(d, m):

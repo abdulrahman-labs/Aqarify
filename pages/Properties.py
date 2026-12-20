@@ -5,7 +5,7 @@ import streamlit as st
 import compare_view
 import db
 import session
-from utils import build_logo_registry, company_chip, company_logo_html, safe, set_branding
+from utils import build_logo_registry, company_chip, company_logo_html, floor_text, safe, set_branding
 
 st.set_page_config(
     page_title="معرض العقارات | Aqarify",
@@ -546,10 +546,6 @@ def go_advisor(prop):
 def go_calculator(prop):
     st.session_state["selected_property_for_calc"] = {"id": prop["id"], "title": prop["title"], "price": prop["price"]}
     st.switch_page("pages/Calculator.py")
-
-
-def floor_text(prop):
-    return "أرضي" if prop.get("floor") in (None, 0) else f"الدور {prop['floor']}"
 
 
 def status_cls(s):

@@ -5,7 +5,7 @@ import contracts
 import db
 import session
 import unit_tools as ut
-from utils import esc, safe
+from utils import esc, money, safe
 
 st.set_page_config(
     page_title="لوحة الشركة | Aqarify",
@@ -207,7 +207,7 @@ st.markdown("<hr style='margin: 10px 0 25px 0; border-color: var(--color-border)
 # ═══════════════════════════════════════════════════════════════
 current_user = session.require_role("company")
 
-if not db.DB_FILE.exists():
+if not db.is_ready():
     st.error("قاعدة البيانات غير موجودة. شغّل: python migrate.py")
     st.stop()
 
@@ -248,10 +248,6 @@ def show_flash():
     f = ss.pop("co_flash", None)
     if f:
         {"success": st.success, "error": st.error, "info": st.info}[f[0]](f[1])
-
-
-def money(v):
-    return f"{int(round(v)):,}"
 
 
 # ═══════════════════════════════════════════════════════════════
