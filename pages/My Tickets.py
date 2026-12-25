@@ -204,7 +204,7 @@ with col_nav:
 
 st.markdown("<hr style='margin: 10px 0 25px 0; border-color: var(--color-border);'>", unsafe_allow_html=True)
 
-if not db.DB_FILE.exists():
+if not db.is_ready():
     st.error("قاعدة البيانات غير موجودة. شغّل: python migrate.py")
     st.stop()
 
@@ -344,7 +344,7 @@ if user:
 else:
     st.markdown(
         '<div class="box"><div class="box-title"><i class="fa-solid fa-circle-info"></i> عندك حساب؟</div>'
-        '<div style="font-size:15px;color:var(--color-text-muted);">سجّل دخولك لتشوف كل تذاكرك وعقودك في مكان واحد. '
+        '<div style="font-size:15px;color:var(--color-text-muted);">سجّل دخولك عشان تشوف كل تذاكرك وعقودك في مكان واحد. '
         'ولو سجّلت تذكرتك كزائر، تقدر تتابعها بكود التذكرة ورقم موبايلك من النموذج بالأسفل.</div></div>',
         unsafe_allow_html=True)
     st.page_link("pages/Login.py", label="تسجيل الدخول", icon=":material/login:")
