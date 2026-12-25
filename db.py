@@ -862,9 +862,10 @@ def add_favorites(user_id, property_ids):
 
 def safe_css_url(url):
     """ينقّي روابط الصور قبل وضعها داخل style='background-image:url(...)' لمنع حقن CSS."""
-    u = str(url or "").strip()
-    if u.startswith(("https://", "http://", "/")) and not any(ch in u for ch in "()\"' ;\n\r"):
-        return u
+    import html as _html
+    u = _html.unescape(str(url or "").strip())
+    if u.startswith(("https://", "http://", "/")) and not any(ch in u for ch in "()\"' ;<>\n\r\t"):
+        return _html.escape(u, quote=True)
     return ""
 
 

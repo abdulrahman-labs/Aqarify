@@ -51,7 +51,7 @@ def _home_data(version):
 
 
 EMPTY = {"counts": {}, "picked": [], "units": 0, "cities": 0, "partners": [], "registry": {}, "logos": {}}
-data = _home_data(db.properties_version()) if db.DB_FILE.exists() else EMPTY
+data = _home_data(db.properties_version()) if db.is_ready() else EMPTY
 set_branding(data["registry"], data["logos"])
 
 st.markdown("""
@@ -354,10 +354,7 @@ for col, (n, t, d) in zip(st.columns(3), steps):
 
 
 def _safe_bg_url(u):
-    u = (u or "").strip()
-    if u.startswith(("https://", "http://", "/")) and not any(ch in u for ch in "()\"' ;\n\r"):
-        return u
-    return ""
+    return db.safe_css_url(u)
 
 # ─── عقارات مميزة ───
 section("عقارات مميزة")
