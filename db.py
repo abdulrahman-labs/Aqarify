@@ -12,9 +12,14 @@ BACKUP_DIR = ROOT / "backups"
 
 def get_conn():
     ensure_schema()
-    conn = sqlite3.connect(DB_FILE)
+    conn = sqlite3.connect(DB_FILE, timeout=5.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+    except sqlite3.OperationalError:
+        pass
     return conn
 
 
@@ -399,11 +404,29 @@ def add_property(u):
         conn.close()
 
 
+def _has_locked_contract(conn, pid):
+    """True لو الوحدة عليها عقد نشط أو مكتمل (مسودة / مُرسل / مكتمل)."""
+    if not _table_exists(conn, "contracts"):
+        return False
+    return bool(conn.execute(
+        "SELECT 1 FROM contracts WHERE property_id = ? AND status IN ('مسودة', 'مُرسل', 'مكتمل') LIMIT 1",
+        (pid,),
+    ).fetchone())
+
+
 def update_property(pid, u, company_id=None):
-    """يعدّل وحدة موجودة. يرجّع True لو الوحدة موجودة واتعدلت."""
+    """يعدّل وحدة موجودة. يمنع تغيير حالة وحدة عليها عقد نشط أو مكتمل. يرجّع True لو اتعدلت."""
     conn = get_conn()
     try:
         with conn:
+            row = conn.execute(
+                "SELECT status, company_id FROM properties WHERE id = ?", (pid,)
+            ).fetchone()
+            if not row or (company_id and row["company_id"] != company_id):
+                return False
+            new_status = u.get("status")
+            if new_status != row["status"] and _has_locked_contract(conn, pid):
+                return False
             cur = conn.execute(
                 """UPDATE properties SET
                    title=?, type=?, city=?, compound=?, location=?, price=?, beds=?,
@@ -429,6 +452,8 @@ def delete_property(pid, company_id=None):
         with conn:
             if company_id and not conn.execute(
                     "SELECT 1 FROM properties WHERE id = ? AND company_id = ?", (pid, company_id)).fetchone():
+                return False
+            if _has_locked_contract(conn, pid):
                 return False
             conn.execute("DELETE FROM property_features WHERE property_id = ?", (pid,))
             conn.execute("DELETE FROM property_images WHERE property_id = ?", (pid,))

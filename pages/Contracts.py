@@ -142,7 +142,7 @@ if qp.get("verify"):
         st.error("تعذر التحقق: رقم العقد أو رمز التحقق غير صحيح.")
     else:
         if res["intact"]:
-            st.success(f"العقد **{res['code']}** (النسخة {res['version']}) صحيح وسليم — البصمة الرقمية SHA-256 متطابقة 100%.")
+            st.success(f"العقد **{res['code']}** (النسخة {res['version']}) صحيح وسليم — البصمة الرقمية SHA-256 متطابقة مع النسخة المسجّلة.")
         else:
             st.error(f"تحذير أمني: العقد **{res['code']}** تم تعديله أو البصمة الرقمية غير متطابقة!")
         st.markdown(
@@ -229,18 +229,6 @@ def _full_verify_url(c):
             base = None
     base = (base or "http://localhost:8501").rstrip("/")
     return f"{base}/Contracts{rel}"
-
-
-def _mark_property_reserved(prop_id):
-    if not prop_id:
-        return
-    conn = db.get_conn()
-    try:
-        with conn:
-            conn.execute("UPDATE properties SET status = 'محجوزة' WHERE id = ?", (prop_id,))
-            db._bump_version(conn)
-    finally:
-        conn.close()
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -430,7 +418,6 @@ if role == "user" and c["status"] == contracts.SENT:
                 ok, msg = contracts.sign_as_buyer(cid, user, sig_b_cached, ip=ip, user_agent=ua)
                 if ok:
                     ss.pop(f"sig_cache_b_{cid}", None)
-                    _mark_property_reserved(c.get("property_id"))
                     updated_c = contracts.get_contract(cid, buyer_user_id=user["id"])
                     updated_sigs = contracts.get_signatures(cid)
                     pdf_done = contract_pdf.generate_contract_pdf(updated_c, company_name, updated_sigs, _full_verify_url(updated_c))
